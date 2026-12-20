@@ -1,8 +1,8 @@
 {
- "generated_at": "2026-12-19T21:28:38+00:00",
+ "generated_at": "2026-12-20T21:28:17+00:00",
  "source": "http://users.nexustk.com/webreport/PowerAll.htm",
  "power_formula": "vita + 2 * mana",
- "snapshots": 101,
+ "snapshots": 102,
  "tracked": [],
  "players": {}
 }
