@@ -1,9 +1,42 @@
 import unittest
 
-from powerrank import add_overtakes, parse_directory_names, parse_members, pass_estimate, pass_events, paths_by_title
+from backfill_bils import profile_days
+from powerrank import add_overtakes, apply_power_floor, parse_directory_names, parse_members, pass_estimate, pass_events, paths_by_title
+
+
+class BilsTests(unittest.TestCase):
+    def test_empty_profile_has_no_observations(self):
+        self.assertEqual(profile_days("missing", {}), {})
+
+    def test_import_only_valid_dated_stats_for_requested_player(self):
+        profile = {"char_name_lower": "player", "stats": [
+            {"date": "2026-12-13", "vita": 100, "mana": 30, "power": 160},
+            {"date": "2026-12-14", "vita": 100, "mana": 30, "power": 200},
+            {"date": "2026-11-31", "vita": 100, "mana": 30, "power": 160},
+        ]}
+        self.assertEqual(profile_days("player", profile), {"2026-12-13": [100, 30]})
+        with self.assertRaises(ValueError):
+            profile_days("other", profile)
 
 
 class PassEstimateTests(unittest.TestCase):
+    def test_prior_power_limits_history_and_current_estimate(self):
+        event = {"date": "2026-12-24", "lo": 12055156, "hi": 13068467}
+        today = {"estimate": event}
+        days = {"2026-12-24": event, "2026-12-12": {"lo": 100, "hi": 200}}
+        apply_power_floor(days, today, {"2026-12-13": [3704393, 4365251]})
+        self.assertEqual(today["estimate"]["lo"], 12434895)
+        self.assertEqual(days["2026-12-24"]["prior_date"], "2026-12-13")
+        self.assertEqual(days["2026-12-12"]["lo"], 100)
+
+    def test_carry_stronger_minimum_until_next_measurement(self):
+        days = {"01": [100, 10], "02": {"lo": 130, "hi": 150}, "03": {"hi": 145},
+                "04": {"lo": 90, "hi": 110}, "05": [80, 10], "06": {"lo": 90, "hi": 120}}
+        apply_power_floor(days, None, {})
+        self.assertEqual(days["03"]["lo"], 130)
+        self.assertNotIn("04", days)
+        self.assertEqual(days["06"]["lo"], 100)
+
     def estimate(self, ranks, powers):
         snapshots = [{"date": f"2026-12-{i:02}", "stats": {"r": {"status": "ok", "power": power}}}
                      for i, power in enumerate(powers, 1)]

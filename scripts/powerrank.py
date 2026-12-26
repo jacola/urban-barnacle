@@ -772,6 +772,32 @@ def add_overtakes(history, players, snapshots):
                 prior_leader = key
 
 
+def apply_power_floor(days, today, bils):
+    """Carry a player's own lower bound forward, never backward or across a new reading."""
+    floor = 0
+    source = None
+    current = today.get("estimate") if today else None
+    for date in sorted(days.keys() | bils.keys()):
+        record = days.get(date)
+        if isinstance(record, list) or date in bils:
+            values = record if isinstance(record, list) else bils[date]
+            floor, source = values[0] + 2 * values[1], date
+            if current and date >= current["date"]:
+                today.pop("estimate", None)
+                current = None
+            continue
+        if floor > record["hi"]:
+            del days[date]
+            if current is record:
+                today.pop("estimate", None)
+                current = None
+            continue
+        if floor > record.get("lo", 0):
+            record.update(lo=floor, prior_date=source)
+        elif record.get("lo", 0) > floor:
+            floor, source = record["lo"], date
+
+
 def build_stat_history(players, snapshots):
     history = {}
     backfill = DATA_DIR / "backfill" / "stats.csv"
@@ -794,6 +820,20 @@ def build_stat_history(players, snapshots):
         for _, event in events:
             days[event["date"]] = event
     add_overtakes(history, players, snapshots)
+    # Keep older and directory-only histories out of the shared analytics download.
+    dates = {snapshot["date"] for snapshot in snapshots}
+    imported = {}
+    for path in (DATA_DIR / "backfill" / "bils").glob("*.json"):
+        with path.open(encoding="utf-8") as fh:
+            for key, days in json.load(fh).items():
+                if key not in players:
+                    continue
+                imported[key] = days
+                for date in dates.intersection(days):
+                    if not isinstance(history[key].get(date), list):
+                        history[key][date] = [*days[date], "bils.ca"]
+    for key, player in players.items():
+        apply_power_floor(history[key], player["today"], imported.get(key, {}))
     with STAT_HISTORY_PATH.open("w", encoding="utf-8") as fh:
         json.dump(history, fh, separators=(",", ":"), sort_keys=True)
         fh.write("\n")
