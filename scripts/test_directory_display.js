@@ -52,4 +52,21 @@ assert.equal(points[0].y, 110);
 assert.equal(points[1].estimate, estimate);
 assert.equal(points[1].vita, undefined);
 assert.equal(context.testFns.historyPoints(days, null, "2026-10-13", 0).length, 3);
+const series = context.testFns.historyPoints(days, null, "2026-10-13", 30,
+  new Map([["2026-09-13", 30], ["2026-09-14", 26], ["2026-10-12", 27]]));
+assert.equal(series[0].climb, 4);
+assert.equal(series[0].gain, 10);
+assert.equal(series[0].estimatedGain, false);
+assert.equal(series[1].climb, -1);
+assert.equal(series[1].gain, 5);
+assert.equal(series[1].estimatedGain, true);
+const bound = context.testFns.historyPoints({ ...days, "2026-10-13": { hi: 130 } }, null, "2026-10-13", 1);
+assert.equal(bound[0].gain, undefined);
+assert.equal(bound[0].climb, undefined);
+const imported = context.testFns.historyPoints(days, null, "2026-10-13", 0, new Map(), {
+  "2026-09-14": [90, 40], "2026-10-12": [40, 40],
+});
+assert.equal(imported[1].y, 110, "local observation wins");
+assert.equal(imported[2].y, 120, "public measurement replaces a historical estimate");
+assert.equal(imported[2].source, "bils.ca");
 console.log("Directory display regression checks passed.");

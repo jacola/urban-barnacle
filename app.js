@@ -8,7 +8,7 @@
   const CHART_RANGE_KEY = "powerrank.chartRange";
   const CHART_RANGE_DAYS = { "1w": 7, "1m": 30, "2m": 60, "3m": 90, "1y": 365, all: null };
   const TABLE_ROWS = 30;
-  const NEXT_ROWS = 5;
+  const NEXT_ROWS = 3;
 
   // data.players: players.json - per-player daily series (rank, path rank, gap to next,
   // real-rank extras) plus current state for every player who has ever appeared on a list.
@@ -16,6 +16,7 @@
   let selected = [];
   let view = "overall"; // "overall" ranks or "path" (rank within the player's path Top 250)
   let chartRange = "1m";
+  let powerWindow = null;
   let chart = null;
   let showAllRows = false;
 
@@ -292,7 +293,7 @@
     return wrap;
   }
 
-  // Keep the nearest measured target even when estimates fill the table.
+  // Keep intervening estimates without counting them against the measured limit.
   // In the path view only players of the same path count, ordered by their path rank.
   function visibleAbove(p, limit) {
     const own = p.today;
@@ -311,10 +312,16 @@
       rows.push({ key, name: q.name, rank, power: t.power, estimate: t.estimate });
     }
     rows.sort((a, b) => b.rank - a.rank || Number(!!a.estimate) - Number(!!b.estimate));
-    const nearest = rows.slice(0, limit);
-    const measured = rows.find(r => !r.estimate);
-    if (measured && !nearest.includes(measured)) nearest.push(measured);
-    return nearest;
+    const last = rows.filter(r => !r.estimate)[limit - 1];
+    return last ? rows.slice(0, rows.indexOf(last) + 1) : rows;
+  }
+
+  function compactEstimate(e, base = 0) {
+    const compact = n => n < 1000 ? String(n) : `${Math.floor(n / 1000)}k`;
+    const hi = compact(e.hi - base);
+    if (e.lo == null) return `≤${hi}`;
+    const lo = compact(Math.max(0, e.lo - base));
+    return lo === hi ? hi : `${lo}-${hi}`;
   }
 
   function nextTable(p) {
@@ -341,7 +348,7 @@
       return wrap;
     }
     const known = today.power != null;
-    const hiddenBetween = ownRank - rows[0].rank - 1;
+    const estimates = rows.filter(r => r.estimate);
     const table = el(
       "table",
       { class: "next-table" },
@@ -351,36 +358,49 @@
         el(
           "tr",
           {},
-          el("th", { class: "num" }, inPath ? `${pathName(p.path)} rank` : "Rank"),
-          el("th", {}, "To pass"),
+          el("th", {}, inPath ? "To pass in path" : "To pass"),
           el("th", { class: "num" }, known ? "Power needed" : "Their power")
         )
       )
     );
     const body = el("tbody");
-    rows.forEach((r, index) => {
+    rows.forEach(r => {
       const cell = el("td", { class: "num" });
       if (r.estimate) {
-        cell.title = window.PR.estimateTitle(r.estimate);
-        cell.append(window.PR.estimateText(r.estimate, today.power ?? 0));
+        const base = today.power ?? 0;
+        cell.title = `${window.PR.estimateText(r.estimate, base)} · ${window.PR.estimateTitle(r.estimate)}`;
+        cell.append(compactEstimate(r.estimate, base));
       } else if (!known) {
         cell.append(fmt(r.power));
       } else {
         const gap = r.power - today.power;
-        const text = index === 0 ? el("strong", {}, fmt(gap)) : fmt(gap);
+        const text = fmt(gap);
         cell.append(gap <= 0 ? el("span", { class: "muted", title: "Ranking not refreshed yet" }, text) : text);
       }
-      body.append(el("tr", {}, el("td", { class: "num muted" }, `#${r.rank}`), el("td", {}, link(r.key, r.name)), cell));
+      const name = el("td", {}, el("span", { class: "muted" }, `#${r.rank} `), link(r.key, r.name));
+      const row = el("tr", {}, name, cell);
+      if (r.estimate) {
+        row.className = "estimated";
+        row.hidden = true;
+      }
+      body.append(row);
     });
     table.append(body);
-    const target = rows[0];
-    const amount = target.estimate ? window.PR.estimateText(target.estimate, today.power ?? 0) : fmt(target.power - today.power);
-    const gap = known ? ` · ${amount} power needed` : "";
-    const title = target.estimate ? window.PR.estimateTitle(target.estimate) : "";
-    const details = el("details", {}, el("summary", { title }, `#${target.rank} ${target.name}${gap}`), table);
-    wrap.append(details);
-    if (!known) details.append(el("p", { class: "stats" }, "Own stats are hidden, so the gap is unknown."));
-    else if (hiddenBetween > 0) details.append(el("p", { class: "stats" }, `${hiddenBetween} player${hiddenBetween === 1 ? "" : "s"} with hidden stats between #${ownRank} and #${rows[0].rank}.`));
+    const onlyEstimates = estimates.length === rows.length;
+    table.hidden = onlyEstimates;
+    wrap.append(table);
+    if (estimates.length) {
+      const toggle = el("button", { type: "button", class: "link-button estimate-toggle", "aria-expanded": "false" },
+        `${estimates.length} estimate${estimates.length === 1 ? "" : "s"}`);
+      toggle.addEventListener("click", () => {
+        const expand = toggle.getAttribute("aria-expanded") === "false";
+        toggle.setAttribute("aria-expanded", String(expand));
+        table.hidden = onlyEstimates && !expand;
+        for (const row of body.querySelectorAll(".estimated")) row.hidden = !expand;
+      });
+      wrap.prepend(toggle);
+    }
+    if (!known) wrap.append(el("p", { class: "stats" }, "Own stats are hidden, so the gap is unknown."));
     return wrap;
   }
 
@@ -415,6 +435,41 @@
 
   function daysBefore(date, days) {
     return new Date(Date.parse(date) - days * 86400000).toISOString().slice(0, 10);
+  }
+
+  function addMeasurements(history) {
+    for (const [key, days] of Object.entries(history)) {
+      const p = player(key);
+      if (!p) continue;
+      for (const [date, value] of Object.entries(days)) {
+        if (!Array.isArray(value)) {
+          (p.estimates ??= new Map()).set(date, value);
+          continue;
+        }
+        const [vita, mana, source] = value;
+        const power = vita + 2 * mana;
+        if (p.totals?.get(date)?.power === power) continue;
+        (p.totals ??= new Map()).set(date, { vita, mana, power, source });
+      }
+    }
+  }
+
+  async function addBilsHistory(p) {
+    const days = await window.PR.loadBils(p.key);
+    const latest = Object.keys(days).sort().at(-1);
+    if (!latest) return;
+    for (const [date, [vita, mana]] of Object.entries(days)) {
+      if (p.totals?.has(date)) continue;
+      (p.totals ??= new Map()).set(date, { vita, mana, power: vita + 2 * mana, source: "bils.ca" });
+    }
+    if (p.gains && p.totals?.size > 1) {
+      p.history = reconstructStats(p.totals, p.gains, p.key === "inkey" || p.key === "aero");
+    }
+    if (!p.stats || latest > p.stats.date) p.lastBils = { date: latest, ...p.totals.get(latest) };
+    if (selected.includes(p.key)) {
+      renderCards();
+      if (typeof Chart !== "undefined") renderChart();
+    }
   }
 
   async function loadProgress(file) {
@@ -469,11 +524,12 @@
     const gains = el("div", { class: "gains" });
     for (const days of [1, 7, 30]) {
       const past = p.totals.get(daysBefore(t.date, days));
-      const gain = past ? t.power - past.power : null;
+      if (past?.power == null) continue;
+      const gain = t.power - past.power;
       const direction = gain > 0 ? "up" : gain < 0 ? "down" : "";
       gains.append(el("div", {}, `${days}d power`, el("strong", { class: direction }, (gain > 0 ? "+" : "") + fmt(gain))));
     }
-    return el("div", {}, totals, gains);
+    return gains.childElementCount ? el("div", {}, totals, gains) : totals;
   }
 
   function renderCards() {
@@ -501,6 +557,7 @@
       card.append(heading);
 
       const today = p.today;
+      const last = p.lastBils ?? p.stats;
       if (today) {
         card.append(...rankHeader(p, lastDay));
         if (today.rank != null) card.append(realRankNode(p));
@@ -509,13 +566,16 @@
           `Power: ${window.PR.estimateText(today.estimate)} · ${window.PR.estimateTitle(today.estimate)}`));
         else card.append(el("p", { class: "stats" }, today.stats_status === "no_page"
           ? "No character page." : "Own stats are hidden on the character page."));
-        card.append(el("p", { class: "stats" }, `as of ${today.date}`), nextTable(p));
+        card.append(el("p", { class: "stats" }, `as of ${today.date}`));
+        if (today.power == null && last) card.append(el("p", { class: "stats" },
+          `Last observed${p.lastBils ? " on Bils.ca" : ""} (${last.date}): ${fmt(last.power)} power · ${fmt(last.vita)} HP · ${fmt(last.mana)} MP`));
+        card.append(nextTable(p));
       } else {
         card.classList.add("absent");
         card.append(
           el("div", { class: "rank muted" }, "—"),
           el("p", { class: "gap" }, lastSeenText(p)),
-          el("p", { class: "stats" }, p.stats ? `Last known power ${fmt(p.stats.power)} · Vita ${fmt(p.stats.vita)} · Mana ${fmt(p.stats.mana)} (${p.stats.date})` : "Stats were never visible.")
+          el("p", { class: "stats" }, last ? `Last known power ${fmt(last.power)} · Vita ${fmt(last.vita)} · Mana ${fmt(last.mana)} (${last.date})` : "No recorded stats.")
         );
       }
       cards.append(card);
@@ -564,7 +624,7 @@
     return dates;
   }
 
-  function renderChart() {
+  function renderChart(sliding = false) {
     if (typeof Chart === "undefined") return;
     const dates = data.players.dates;
     const inPath = view === "path";
@@ -579,8 +639,28 @@
     realInput.disabled = inPath || !rank;
     const showReal = rank && !inPath && realInput.checked;
     const latest = dates[dates.length - 1];
+    const power = metric.value === "power";
+    const nav = document.getElementById("power-nav");
+    if (!power) {
+      nav.hidden = true;
+      powerWindow = null;
+    }
+    const until = powerWindow?.[1] ?? latest;
     // Include the baseline day for changes so the chart agrees with the gain cards.
-    const cutoff = chartRange === "all" ? "" : daysBefore(latest, CHART_RANGE_DAYS[chartRange] - (relative ? 0 : 1));
+    const cutoff = powerWindow?.[0] ?? (chartRange === "all" ? "" : daysBefore(latest, CHART_RANGE_DAYS[chartRange] - (relative ? 0 : 1)));
+    if (power && sliding !== true) {
+      const series = selected.map((key, i) => {
+        const p = player(key);
+        const points = Array.from(p?.history ?? p?.totals ?? [], ([date, row]) => ({ date, y: row.power }))
+          .filter(pt => pt.date <= latest).sort((a, b) => a.date.localeCompare(b.date));
+        return { data: points, color: color(i) };
+      });
+      window.PR.navigator(nav, series, latest, [cutoff, until], range => {
+        powerWindow = range;
+        document.querySelectorAll('input[name="chart-range"]').forEach(input => { input.checked = false; });
+        renderChart(true);
+      });
+    }
     const visibleDates = dates.map((date, i) => ({ date, i })).filter(({ date }) => date >= cutoff);
     const datasets = [];
     let firstWithData = null;
@@ -595,7 +675,7 @@
         }
         return { x: date, y: viewRankOn(p, i) };
       }) : Array.from((exp ? p.exp : p.history ?? p.totals) ?? [])
-        .filter(([date]) => date >= cutoff && date <= latest)
+        .filter(([date]) => date >= cutoff && date <= until)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([date, row]) => ({ x: date, y: exp ? row : row[metric.value], row: exp ? null : row }));
       const start = points.find((point) => point.y != null);
@@ -625,7 +705,7 @@
     });
 
     const interval = document.getElementById("interval");
-    const all = chartRange === "all";
+    const all = chartRange === "all" && !powerWindow;
     interval.hidden = !all;
     const days = CHART_RANGE_DAYS[chartRange];
     const period = all ? (interval.value === "auto" ? (rank ? "week" : "year") : interval.value)
@@ -657,13 +737,14 @@
     const yMin = Math.max(1, Math.floor((minRank - 2) / step) * step);
     const yMax = Math.ceil((maxRank + 2) / step) * step;
     // Start the axis at the earliest plotted point rather than an empty stretch before data began.
-    const xMin = firstWithData === latest ? daysBefore(latest, 1) : firstWithData ?? visibleDates[0].date;
+    const xMin = powerWindow?.[0] ?? (firstWithData === latest ? daysBefore(latest, 1) : firstWithData ?? visibleDates[0]?.date ?? cutoff);
     const ticks = yMin === 1 ? [1] : [];
     for (let value = Math.max(step, yMin); value <= yMax; value += step) ticks.push(value);
 
     if (chart) chart.destroy();
     chart = new Chart(document.getElementById("chart"), {
       type: exp ? "bar" : "line",
+      plugins: power ? [window.PR.crosshair] : [],
       data: { datasets, labels },
       options: {
         responsive: true,
@@ -684,12 +765,13 @@
           } : {
             type: "time",
             min: xMin,
-            max: latest,
+            max: until,
             time: { minUnit: "day", tooltipFormat: "yyyy-MM-dd" },
             ticks: { maxRotation: 0, autoSkipPadding: 16 },
             grid: { display: false },
           },
           y: !absoluteRank ? {
+            position: power ? "right" : "left",
             title: { display: true, text: rank ? "Places gained" : metric.selectedOptions[0].text + (relative ? " change" : "") },
             ticks: exp ? { callback: (value) => `${fmt(value)}B` } : {},
             beginAtZero: relative || exp,
@@ -816,7 +898,37 @@
 
   // ------------------------------------------------------------------ main
 
+  function renderActivity() {
+    const select = document.getElementById("activity-player");
+    const keys = selected.filter(key => player(key));
+    document.getElementById("activity-panel").hidden = !keys.length;
+    if (!keys.length) return;
+    const previous = select.value;
+    select.replaceChildren(...keys.map(key => el("option", { value: key }, player(key).name)));
+    if (keys.includes(previous)) select.value = previous;
+    async function draw() {
+      const p = player(select.value);
+      const root = document.getElementById("activity");
+      if (root.dataset.key === p.key) return;
+      root.dataset.key = p.key;
+      root.textContent = "Loading activity…";
+      await p.bilsRequest;
+      if (root.dataset.key !== p.key) return;
+      const points = new Map();
+      for (const [date, estimate] of p.estimates ?? []) points.set(date, { date, estimate });
+      for (const [date, stats] of p.totals ?? []) points.set(date, { date, y: stats.power });
+      window.PR.calendar(root, [...points.values()].sort((a, b) => a.date.localeCompare(b.date)), data.players.dates.at(-1));
+    }
+    select.onchange = draw;
+    draw();
+  }
+
   function render() {
+    for (const key of selected) {
+      const p = player(key);
+      if (p) p.bilsRequest ??= addBilsHistory(p);
+    }
+    renderActivity();
     renderCards();
     if (typeof Chart === "undefined") {
       document.querySelector(".chart-wrap").replaceChildren(el("p", { class: "muted" }, "Chart library failed to load."));
@@ -834,7 +946,10 @@
       return;
     }
 
-    await Promise.allSettled([loadProgress("stats"), loadProgress("stataddict")]);
+    const [archive] = await Promise.allSettled([
+      window.PR.loadJson("data/stat-history.json"), loadProgress("stats"), loadProgress("stataddict"),
+    ]);
+    if (archive.status === "fulfilled") addMeasurements(archive.value);
     for (const p of Object.values(data.players.players)) {
       if (p.today?.power != null) (p.totals ??= new Map()).set(p.today.date, p.today);
       if (p.gains && p.totals?.size > 1) {
@@ -863,12 +978,17 @@
     });
     document.getElementById("show-real").disabled = view === "path";
     document.getElementById("show-real").addEventListener("change", renderChart);
-    document.getElementById("metric").addEventListener("change", renderChart);
+    document.getElementById("metric").addEventListener("change", () => {
+      powerWindow = null;
+      document.querySelector(`input[name="chart-range"][value="${chartRange}"]`).checked = true;
+      renderChart();
+    });
     document.getElementById("interval").addEventListener("change", renderChart);
     document.getElementById("relative").addEventListener("change", renderChart);
     document.querySelectorAll('input[name="chart-range"]').forEach((input) => {
       input.checked = input.value === chartRange;
       input.addEventListener("change", () => {
+        powerWindow = null;
         chartRange = input.value;
         try {
           localStorage.setItem(CHART_RANGE_KEY, chartRange);

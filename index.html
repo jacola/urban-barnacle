@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NexusTK Power Rank Tracker</title>
-  <link rel="stylesheet" href="style.css?v=9c055d5">
+  <link rel="stylesheet" href="style.css?v=power-nav-1">
 </head>
 <body class="wide">
   <header>
@@ -66,8 +66,16 @@
       </div>
       <p id="chart-note" class="muted" hidden></p>
       <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Character progression"></canvas></div>
+      <div id="power-nav" class="power-nav" hidden></div>
     </section>
 
+    <section id="activity-panel" class="panel" hidden>
+      <div class="chart-heading">
+        <h2>Power activity</h2>
+        <select id="activity-player" aria-label="Activity character"></select>
+      </div>
+      <div class="activity-calendar" id="activity"></div>
+    </section>
     <section class="panel">
       <h2>History</h2>
       <div class="table-wrap">
@@ -105,7 +113,9 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
-  <script src="common.js?v=bfaa3c7"></script>
-  <script src="app.js?v=rank-bounds-1"></script>
+  <script src="common.js?v=bils-1"></script>
+  <script src="calendar.js?v=1"></script>
+  <script src="navigator.js?v=1"></script>
+  <script src="app.js?v=power-nav-1"></script>
 </body>
 </html>

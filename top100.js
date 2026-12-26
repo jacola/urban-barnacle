@@ -20,16 +20,14 @@
     };
   }
 
-  function analyze(data, history, days, includeEstimates, limit = 100) {
+  function snapshots(data, history, includeEstimates, limit) {
     const dates = data.dates;
     const end = dates.at(-1);
-    const first = days ? dates.findIndex(date => Date.parse(date) >= Date.parse(end) - days * 86400000) : 0;
     const players = Object.values(data.players);
     const ranges = new Map();
-    const trend = [];
-    let current;
-    for (const [i, date] of dates.entries()) {
+    return dates.map((date, i) => {
       const rows = [];
+      const powers = new Map();
       for (const p of players) {
         const record = history[p.key]?.[date];
         const observed = Array.isArray(record) ? record[0] + 2 * record[1] : null;
@@ -38,26 +36,38 @@
           else ranges.delete(p.key);
         }
         const rank = p.ranks[i];
-        if (i < first || !rank || rank > limit) continue;
         const latest = date === end;
         const range = latest ? p.today?.estimate : ranges.get(p.key);
         const measured = latest ? p.today?.power ?? observed : observed;
+        powers.set(p.key, measured ?? window.PR.midpoint(range));
+        if (!rank || rank > limit) continue;
         const estimated = includeEstimates && measured == null && range?.lo != null && range.hi != null;
-        const power = estimated ? Math.round((range.lo + range.hi) / 2) : measured;
+        const power = estimated ? window.PR.midpoint(range) : measured;
         rows.push({ p, rank, measured, estimated, power });
       }
-      if (i < first) continue;
       rows.sort((a, b) => a.rank - b.rank);
       const boundary = rows.length >= limit ? rows.filter(r => r.rank === rows.at(-1).rank) : [];
       const cutoff = boundary.find(r => r.measured != null) || boundary.find(r => r.estimated);
-      trend.push({ date, ...summarize(rows), threshold: cutoff?.power ?? null, estimatedCutoff: cutoff?.estimated });
-      current = rows;
-    }
+      const summary = { date, ...summarize(rows), threshold: cutoff?.power ?? null, estimatedCutoff: cutoff?.estimated };
+      return { rows, powers, summary };
+    });
+  }
+
+  function analyze(data, history, days, includeEstimates, limit = 100, selection, archive = snapshots(data, history, includeEstimates, limit)) {
+    const dates = data.dates;
+    const first = selection ? dates.indexOf(selection[0]) : days
+      ? dates.findIndex(date => Date.parse(date) >= Date.parse(dates.at(-1)) - days * 86400000) : 0;
+    const last = selection ? dates.indexOf(selection[1]) : dates.length - 1;
+    const trend = archive.slice(first, last + 1).map(day => day.summary);
+    const current = archive[last].rows.map(row => ({ ...row }));
     for (const r of current) {
       r.previous = r.p.ranks[first];
       r.climb = r.previous ? r.previous - r.rank : null;
       const start = history[r.p.key]?.[dates[first]];
       r.gain = r.measured != null && Array.isArray(start) ? r.measured - start[0] - 2 * start[1] : null;
+      const from = archive[first].powers.get(r.p.key);
+      const to = archive[last].powers.get(r.p.key);
+      r.estimatedGain = r.gain == null && from != null && to != null ? to - from : null;
     }
     const paths = Object.keys(PATH_NAMES);
     if (current.some(r => !PATH_NAMES[r.p.path])) paths.push(null);
@@ -72,13 +82,14 @@
     const pie = type === "pie";
     charts.push(new Chart(byId(id), {
       type, data: { labels, datasets },
+      plugins: id === "trend" ? [window.PR.crosshair] : [],
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         interaction: { mode: pie ? "nearest" : "index", intersect: pie },
         plugins: { legend: { position: "bottom" }, tooltip: { callbacks: tooltip } },
         scales: pie ? {} : {
           x: { ticks: { maxTicksLimit: 8 } },
-          y: { beginAtZero: type === "bar", ticks: { callback: v => `${+(v / 1e6).toFixed(2)}M` } },
+          y: { position: id === "trend" ? "right" : "left", beginAtZero: type === "bar", ticks: { callback: v => `${+(v / 1e6).toFixed(2)}M` } },
         },
       },
     }));
@@ -105,27 +116,27 @@
         el("td", { class: "num" }, value(row))));
     }
     panel.append(el("div", { class: "board-wrap" }, el("table", { class: "board" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Now"), el("th", {}, "Player"), el("th", { class: "num" }, metric))), body)));
+      el("thead", {}, el("tr", {}, el("th", {}, "Rank"), el("th", {}, "Player"), el("th", { class: "num" }, metric))), body)));
     return panel;
   }
 
-  function render(data, history) {
+  function render(data, history, archive, selection) {
     const include = byId("estimates").checked;
     const limit = Number(byId("scope").querySelector(":checked").value);
     byId("analysis-title").textContent = `Top ${limit} analysis`;
-    const { trend, current, classes } = analyze(data, history, Number(byId("period").value), include, limit);
+    const { trend, current, classes } = analyze(data, history, Number(byId("period").value), include, limit, selection, archive);
     const last = trend.at(-1);
     const sample = r => `${r.count - r.estimated} measured${include ? ` + ${r.estimated} estimated` : ""} of ${r.total}`;
-    byId("analysis-status").textContent = `${trend[0].date} to ${last.date} · ${trend.length} snapshots · ${sample(last)} today`;
+    byId("analysis-status").textContent = `${trend[0].date} to ${last.date} · ${trend.length} snapshots · ${sample(last)} at end`;
     const metric = (name, value) => el("div", { class: "panel" }, el("span", { class: "muted" }, name), el("strong", {}, value));
     byId("metrics").replaceChildren(
       metric("Entry threshold", (last.estimatedCutoff ? "Est. " : "") + fmt(last.threshold)),
       ...series.map(([key, label]) => metric(`${label} power`, fmt(last[key]))));
-    byId("coverage").textContent = "Each snapshot uses that day's ranked players. Hover for sample sizes. Gaps mean no qualifying data.";
     const best = key => current.filter(r => r[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 10);
     byId("leaders").replaceChildren(
       leaderboard("Largest rank climbs", best("climb"), "Places gained", r => `+${r.climb} (from #${r.previous})`),
-      leaderboard("Fastest measured gains", best("gain"), "Power gained", r => `+${fmt(r.gain)}`));
+      leaderboard("Fastest measured gains", best("gain"), "Power gained", r => `+${fmt(r.gain)}`),
+      leaderboard("Largest estimated gains", best("estimatedGain"), "Est. gain", r => `≈ +${fmt(r.estimatedGain)}`));
     if (limit < 1000) {
       byId("leaders").append(leaderboard(`New to the Top ${limit}`, current.filter(r => r.previous > limit),
         "Start rank", r => `#${r.previous}`));
@@ -144,6 +155,7 @@
       { footer: items => sample(classes[items[0].dataIndex]) });
     chart("trend", "line", trend.map(r => r.date), datasets(trend, [...series, ["threshold", "Entry threshold", "#d97706"]]),
       { footer: items => sample(trend[items[0].dataIndex]) });
+    return [trend[0].date, last.date];
   }
 
   async function main() {
@@ -151,7 +163,21 @@
       const [data, history] = await Promise.all([loadPlayers(), loadJson("data/stat-history.json")]);
       if (!data.dates.length) throw new Error("No snapshots available");
       byId("analysis").hidden = false;
-      const update = () => render(data, history);
+      let selection;
+      const update = event => {
+        if (event?.target === byId("period")) selection = null;
+        const limit = Number(byId("scope").querySelector(":checked").value);
+        const archive = snapshots(data, history, byId("estimates").checked, limit);
+        const range = render(data, history, archive, selection);
+        const overview = series.map(([key, , color]) => ({
+          color, data: archive.map(({ summary }) => ({ date: summary.date, y: summary[key] })),
+        }));
+        window.PR.navigator(byId("trend-nav"), overview, data.dates.at(-1), range, dates => {
+          selection = dates;
+          byId("period").value = "custom";
+          render(data, history, archive, selection);
+        }, data.dates);
+      };
       byId("scope").onchange = byId("period").onchange = byId("estimates").onchange = update;
       update();
     } catch (error) {

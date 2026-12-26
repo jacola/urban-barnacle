@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Players · NexusTK Power Rank Tracker</title>
-  <link rel="stylesheet" href="style.css?v=bfaa3c7">
+  <link rel="stylesheet" href="style.css?v=power-nav-1">
 </head>
 <body class="wide">
   <header>
@@ -39,10 +39,12 @@
       <h2 id="stat-title"></h2>
       <form method="dialog"><button type="submit" autofocus>Close</button></form>
     </div>
+    <div class="activity-calendar" id="stat-activity" hidden></div>
     <div class="chart-heading">
       <strong>Power over time</strong>
       <div class="chart-controls">
         <label>Range <select id="stat-range">
+          <option value="custom" disabled>Custom</option>
           <option value="7">1w</option><option value="30" selected>1m</option>
           <option value="60">2m</option><option value="90">3m</option>
           <option value="180">6m</option><option value="365">1y</option><option value="0">All</option>
@@ -51,9 +53,10 @@
     </div>
     <p id="stat-status" class="muted" role="status"></p>
     <div class="chart-wrap" hidden><canvas id="stat-chart" role="img" aria-label="Historical power"></canvas></div>
+    <div id="stat-nav" class="power-nav" hidden></div>
     <div class="stat-scroll" hidden>
       <table class="board">
-        <thead><tr><th>Date</th><th class="num">Power</th><th class="num">Vita</th><th class="num">Mana</th><th>Evidence</th></tr></thead>
+        <thead><tr><th>Date</th><th class="num">Rank</th><th class="num">Climb</th><th class="num">Power</th><th class="num">Gain</th><th class="num">Vita</th><th class="num">Mana</th><th>Evidence</th></tr></thead>
         <tbody id="stat-rows"></tbody>
       </table>
     </div>
@@ -63,7 +66,9 @@
     <p>Last active is the most recent directory date when an official clan or subpath list marked the player active (played within the previous 15 days). It is not an exact login date. N/A means no active observation has been recorded yet. The A–Z and current ranking lists confirm registration when no newer membership flag says otherwise. Activity and registration remain available in the filters. Hover over a subpath icon for its name. Path icons from <a href="https://www.nexusatlas.com/userlist.php">Nexus Atlas</a>; mark and subpath icons provided by the site owner.</p>
   </footer>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
-  <script src="common.js?v=bfaa3c7"></script>
-  <script src="directory.js?v=bfaa3c7"></script>
+  <script src="common.js?v=bils-1"></script>
+  <script src="calendar.js?v=1"></script>
+  <script src="navigator.js?v=1"></script>
+  <script src="directory.js?v=power-nav-1"></script>
 </body>
 </html>

@@ -221,50 +221,93 @@
     renderChart(matches);
   }
 
-  let historyRequest, historyChart;
+  let historyRequest, historyChart, activeHistory;
 
-  function historyPoints(days, stats, end, range) {
+  function historyPoints(days, stats, end, range, ranks = new Map(), bils = {}) {
     const start = range ? Date.parse(end) - (range - 1) * 86400000 : -Infinity;
     const records = { ...days };
+    for (const [date, values] of Object.entries(bils)) {
+      if (!Array.isArray(records[date])) records[date] = [...values, "bils.ca"];
+    }
     if (stats?.power != null) records[stats.date] = [stats.vita, stats.mana];
-    return Object.keys(records).sort().filter(date => date <= end && Date.parse(date) >= start).map(date => {
+    let previous;
+    return Object.keys(records).sort().filter(date => date <= end).map(date => {
       const value = records[date];
       const x = Date.parse(date);
-      if (!Array.isArray(value)) return { x, date, estimate: value };
-      const [vita, mana] = value;
-      return { x, date, vita, mana, y: vita + 2 * mana };
-    });
+      const point = { x, date, rank: ranks.get(date) || null };
+      if (Array.isArray(value)) {
+        [point.vita, point.mana, point.source] = value;
+        point.y = point.vita + 2 * point.mana;
+      } else point.estimate = value;
+      const power = point.y ?? window.PR.midpoint(point.estimate);
+      if (previous) {
+        point.since = previous.date;
+        if (point.rank && previous.rank) point.climb = previous.rank - point.rank;
+        if (power != null && previous.power != null) {
+          point.gain = power - previous.power;
+          point.estimatedGain = !!(previous.estimate || point.estimate);
+        }
+      }
+      previous = { ...point, power };
+      return point;
+    }).filter(point => point.x >= start);
   }
 
   async function openHistory(row) {
+    activeHistory = row.key;
     const dialog = document.getElementById("stat-dialog");
     const range = document.getElementById("stat-range");
+    const nav = document.getElementById("stat-nav");
+    nav.hidden = true;
+    if (range.value === "custom") range.value = "30";
     const status = document.getElementById("stat-status");
     const canvas = document.getElementById("stat-chart");
+    const calendar = document.getElementById("stat-activity");
     const body = document.getElementById("stat-rows");
     const scroll = body.closest(".stat-scroll");
     document.getElementById("stat-title").textContent = `${row.name} · Stat history`;
     status.textContent = "Loading history…";
-    scroll.hidden = canvas.parentElement.hidden = true;
+    calendar.hidden = scroll.hidden = canvas.parentElement.hidden = true;
     range.disabled = true;
     dialog.showModal();
     dialog.scrollTop = 0;
     const request = historyRequest ??= window.PR.loadJson("data/stat-history.json");
-    let archive;
+    let archive, bils;
     try {
-      archive = await request;
+      [archive, bils] = await Promise.all([request, window.PR.loadBils(row.key)]);
     } catch {
       if (historyRequest === request) historyRequest = null;
       status.textContent = "Could not load stat history. Close and reopen to retry.";
       return;
     }
-    if (!dialog.open || historyRequest !== request) return;
+    if (!dialog.open || activeHistory !== row.key || historyRequest !== request) return;
     range.disabled = false;
     const end = directoryDate > rankingDate ? directoryDate : rankingDate;
-    function draw() {
+    const ranks = new Map(row.dates.map((date, i) => [date, row.ranks?.[i]]));
+    const all = historyPoints(archive[row.key], row.stats, end, 0, ranks, bils);
+    calendar.hidden = false;
+    window.PR.calendar(calendar, all, end);
+    const change = (value, since, estimated = false) => el("td",
+      { class: "num", title: since ? `Since ${since}` : "" },
+      value == null ? "—" : `${estimated ? "≈ " : ""}${value > 0 ? "+" : ""}${fmt(value)}`);
+    function draw(selection) {
       historyChart?.destroy();
       historyChart = null;
-      const points = historyPoints(archive[row.key], row.stats, end, Number(range.value));
+      const day = 86400000;
+      const finish = Date.parse(selection?.[1] ?? end);
+      const cutoff = selection ? Date.parse(selection[0]) : Number(range.value)
+        ? finish - (Number(range.value) - 1) * day : all[0]?.x ?? finish;
+      if (!selection) {
+        const series = [
+          { color: "#2563eb", data: all.filter(p => !p.estimate) },
+          { color: "#b45309", data: all.filter(p => p.estimate).map(p => ({ date: p.date, y: p.estimate.hi })) },
+        ];
+        window.PR.navigator(nav, series, end, [new Date(cutoff).toISOString().slice(0, 10), end], dates => {
+          range.value = "custom";
+          draw(dates);
+        });
+      }
+      const points = all.filter(p => p.x >= cutoff && p.x <= finish);
       scroll.hidden = !points.length;
       canvas.parentElement.hidden = !points.length || typeof Chart === "undefined";
       if (!points.length) {
@@ -274,16 +317,19 @@
       body.replaceChildren(...points.slice().reverse().map(p => {
         const e = p.estimate;
         return el("tr", { class: e ? "estimated" : "" },
-          el("td", {}, p.date), el("td", { class: "num" }, e ? window.PR.estimateText(e) : fmt(p.y)),
+          el("td", {}, p.date), el("td", { class: "num" }, p.rank ? `#${p.rank}` : "—"),
+          change(p.climb, p.since), el("td", { class: "num" }, e ? window.PR.estimateText(e) : fmt(p.y)),
+          change(p.gain, p.since, p.estimatedGain),
           el("td", { class: "num" }, fmt(p.vita)), el("td", { class: "num" }, fmt(p.mana)),
           el("td", { title: e ? window.PR.estimateTitle(e) : "" },
-            e ? `${e.ceiling ? "Passed" : e.lo == null ? "Upper bound" : "Passed by"} ${e.name}` : "Observed"));
+            e ? `${e.ceiling ? "Passed" : !e.start ? "Below" : "Passed by"} ${e.name}`
+              : p.source === "bils.ca" ? "Bils.ca" : "Observed"));
       }));
       scroll.scrollTop = scroll.scrollLeft = 0;
       const measured = points.filter(p => !p.estimate);
       const estimates = points.filter(p => p.estimate);
-      status.textContent = `${measured.length} observations · ${estimates.length} estimates` +
-        (estimates.length ? ". Orange marks show estimated ranges or upper bounds only." : "");
+      status.textContent = `${measured.length} observation${measured.length === 1 ? "" : "s"} · ${estimates.length} estimate${estimates.length === 1 ? "" : "s"}` +
+        ". Changes since the previous record. ≈ uses estimated midpoints.";
       if (typeof Chart === "undefined") {
         status.textContent += " Chart library failed to load.";
         return;
@@ -298,10 +344,8 @@
           borderColor: "#b45309", backgroundColor: "#b45309", pointRadius: 4,
           pointStyle: e.lo == null ? "triangle" : "circle", pointRotation: 180 });
       }
-      const day = 86400000;
-      const start = Number(range.value) ? Date.parse(end) - (Number(range.value) - 1) * day : points[0].x;
       historyChart = new Chart(canvas, {
-        type: "line", data: { datasets },
+        type: "line", data: { datasets }, plugins: [window.PR.crosshair],
         options: { responsive: true, maintainAspectRatio: false, animation: false,
           interaction: { intersect: false, mode: "nearest" },
           plugins: { legend: { display: false }, tooltip: { callbacks: {
@@ -309,14 +353,14 @@
             label: ({ raw }) => raw.estimate ? `${window.PR.estimateText(raw.estimate)} · ${raw.estimate.name}` : `Power: ${fmt(raw.y)}`,
           } } },
           scales: {
-            x: { type: "linear", min: start - day / 2, max: Date.parse(end) + day / 2,
+            x: { type: "linear", min: cutoff, max: finish === cutoff ? finish + day : finish,
               ticks: { maxTicksLimit: 6, callback: value => new Date(value).toISOString().slice(0, 10) } },
-            y: { ticks: { callback: value => fmt(value) } },
+            y: { position: "right", ticks: { callback: value => fmt(value) } },
           },
         },
       });
     }
-    range.onchange = draw;
+    range.onchange = () => draw();
     dialog.onclose = () => { historyChart?.destroy(); historyChart = null; range.onchange = null; };
     draw();
   }
@@ -443,7 +487,7 @@
           sources: (entry.sources || []).map((source) => directory.source_urls?.[source] || source),
           path: knownPath || subpath || p?.path,
           inferredPath: knownPath ? null : subpath ? "subpath" : p?.path ? "ranking title" : null,
-          rank: today?.rank, pathRank: today?.path_rank,
+          rank: today?.rank, pathRank: today?.path_rank, ranks: p?.ranks, dates: ranked.dates,
           today, stats, tracked: tracked.has(key),
         };
         row.evidence = evidence(row);

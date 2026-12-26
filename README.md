@@ -17,7 +17,8 @@ on their character pages.
 The optional midpoint toggle includes two-sided estimates, not upper bounds.
 The leaderboards compare the first and last snapshots of the selected period.
 Players absent at the start are listed separately from ranked entrants;
-power gains require measurements on both dates.
+measured gains require observations on both dates. A separate leaderboard
+uses two-sided estimate midpoints when either endpoint is estimated.
 
 The **Tracker** (`index.html`) follows selected characters over time.
 **Players** (`directory.html`) joins the official Top 1000 and per-path Top 250
@@ -52,10 +53,10 @@ The old `rankings.html` address redirects to the chart on Players.
   the chart between the overall Top 1000 and the character's path Top 250
   (Warriors, Rogues, Mages, Poets). Kept in the URL as `view=path`.
 * **Cards** – current rank and daily change (both overall and within path),
-  real rank (with the list of unregistered players above), the nearest five
-  better-ranked players with measured or estimated power (plus the closest
-  measured target if outside those five), the power needed to pass each,
-  and the character's stats.
+  real rank (with the list of unregistered players above), the three nearest
+  better-ranked players with measured power and the power needed to pass each.
+  Expand to include intervening estimates. Cards show 1-, 7- and 30-day gains
+  only when measured totals exist for both dates.
 * **Chart** – rank over time (1 at the top) for the last 7, 30, 60, 90 or 365 days
   of snapshots (1w / 1m / 2m / 3m / 1y), starting no earlier than the first
   date with data; the selected period is remembered. In the
@@ -100,11 +101,32 @@ are sorted by their upper endpoint.
 
 The graph icon on Players opens a dated table and power graph for 1w, 1m,
 2m, 3m, 6m, 1y or all available history. Blue points are recorded stats.
+The power activity calendar here and on Tracker shows the last 365 days
+or a selected calendar year. Green reflects increases since the prior
+measurement. Stripes mark changes spanning multiple days, not a single
+day's earnings. Turn on estimates to include two-sided midpoints; orange
+outlines flag changes with an estimated endpoint. Blank dates are not
+evidence of inactivity. Select a square for its date, power and change.
 Orange marks show pass ranges or upper bounds on evidence dates only.
+Rank climbs and power gains compare consecutive records; `≈` marks gains
+using an estimated midpoint. A missing rank or one-sided bound is not zero.
 When a hidden player overtakes someone, the upper endpoint comes from the
 nearest visible player above. The lower endpoint uses measured power or a
 direct pass floor from someone now below, assuming no power loss. Inferred
 overtakes are never reused as evidence for further estimates.
+For the same player, each estimate retains at least the previous measurement
+or stronger intervening minimum, assuming no power loss. A new measurement
+resets this floor. Estimates below that floor are discarded.
+
+### Power chart navigator
+
+On Tracker (Power), individual stat history and Analysis, the mini chart
+shows the full series. Drag its blue handles to resize the window, drag the
+selection or date label to pan, or click outside to recenter. Focus a handle
+or the selection and use the arrow keys for single steps, Shift for seven,
+or Home/End for the boundaries. Choose a preset to reset the window.
+Analysis uses snapshot dates and recalculates rankings, gains and class mix
+for the selected endpoints. The activity calendar stays independent.
 
 ## Layout
 
@@ -117,7 +139,8 @@ overtakes are never reused as evidence for further estimates.
 | `data/players.json` | Per-player daily series (rank, power to next, real-rank extras), current state and last-known power for every player ever seen. What the site reads. Derived. |
 | `data/directory.json` | Latest full directory with links to its A–Z and clan/subpath sources, refreshed daily. Activity and membership are a current snapshot rather than historical rank data. |
 | `data/history.json` | Human-readable daily record (stats, next player, real rank) for the `config.json` characters. Derived. |
-| `data/stat-history.json` | Loaded when opening a player graph. Maps player and date to `[vita, mana]` or pass evidence. Snapshots take precedence over optional `data/backfill/stats.csv` totals. |
+| `data/stat-history.json` | Maps ranked players and dates to `[vita, mana]`, `[vita, mana, "bils.ca"]` or pass evidence. Snapshot observations take precedence. |
+| `data/backfill/bils/` | Full public Bils measurements by initial, loaded on demand for selected players and directory history. |
 | `index.html`, `app.js` | The tracker page (Chart.js via CDN). |
 | `rankings.html` | Redirect from the former separate rankings page to the Players chart. |
 | `common.js`, `style.css` | Shared helpers and styles. |
@@ -157,7 +180,7 @@ The site is then served at `https://<user>.github.io/<repo>/`.
 
 ```sh
 python3 scripts/powerrank.py --cache-dir .cache fetch   # archive today's page + stats
-python3 scripts/powerrank.py build                       # regenerate data/history.json and data/players.json
+python3 scripts/powerrank.py build                       # regenerate history, players and stat-history JSON
 python3 scripts/powerrank.py directory                   # fetch all A-Z and clan/subpath lists
 python3 -m http.server 8000                              # open http://localhost:8000
 ```
@@ -165,6 +188,15 @@ python3 -m http.server 8000                              # open http://localhost
 `--cache-dir` (or `POWERRANK_CACHE_DIR`) stores every fetched page locally so
 repeated development runs never re-hit the site. `fetch --max-lookups N`
 limits character lookups for a quick run.
+
+For a one-time Bils backfill, run `python3 scripts/backfill_bils.py` and then
+`python3 scripts/powerrank.py build`. The importer checks the union of directory
+and ranked names, prioritizing those with dated stats. It pauses one second
+between profiles and saves only validated date, vita and mana records.
+Use `--limit 10` for a small batch. Rerun without a limit to resume from
+`.cache/bils/`. Completed profiles are checkpointed individually; public
+history files update every 50 profiles and on exit. Older Bils records
+do not replace current hidden stats.
 
 `players.json` holds one value per player per day for each series, so it grows
 by roughly 7 MB (about 1 MB gzipped) per year of snapshots. If that ever gets

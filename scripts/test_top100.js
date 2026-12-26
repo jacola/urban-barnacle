@@ -32,6 +32,13 @@ assert.equal(mixed.trend[1].estimated, 2);
 assert.equal(mixed.trend[1].avg, 333);
 assert.equal(mixed.current[1].gain, null);
 assert.equal(mixed.classes.find(c => c.label === "Rogue").avg, null);
+history[2] = { [dates[0]]: { lo: 200, hi: 300 } };
+history[3] = { [dates[0]]: [100, 20] };
+const leaders = context.analyze({ dates, players }, history, 30, false);
+assert.equal(leaders.current[0].estimatedGain, null);
+assert.equal(leaders.current[1].estimatedGain, 100);
+assert.equal(leaders.current[1].gain, null);
+assert.equal(leaders.current[2].estimatedGain, null);
 
 for (let i = 102; i <= 1000; i++) players[i] = { key: String(i), ranks: [i, i], path: "mage" };
 players[1000].today = { power: 50 };
@@ -39,3 +46,14 @@ const full = context.analyze({ dates, players }, history, 30, false, 1000);
 assert.equal(full.trend[0].total, 1000);
 assert.equal(full.trend[1].threshold, 50);
 assert.equal(full.classes.find(c => c.label === "Mage").total, 901);
+
+const past = { dates: [...dates, "2026-12-03"], players: {
+  a: { key: "a", path: "mage", ranks: [6, 4, 1], today: { power: 900 } },
+  b: { key: "b", path: "rogue", ranks: [101, 102, 2], today: { power: 850 } },
+} };
+const pastHistory = { a: { [dates[0]]: [100, 10], [dates[1]]: [120, 10] } };
+const slice = context.analyze(past, pastHistory, 0, false, 100, dates);
+assert.equal(slice.current.length, 1);
+assert.equal(slice.current[0].climb, 2);
+assert.equal(slice.current[0].gain, 20);
+assert.equal(slice.trend.at(-1).avg, 140);
