@@ -189,6 +189,13 @@ code { font-size: 0.9em; }
   margin-bottom: 20px;
 }
 
+.cards:has(> .card:nth-child(4):last-child) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 600px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .chart-heading .segmented label { padding: 6px 8px; }
+}
 .card {
   position: relative;
   background: var(--panel);
@@ -228,6 +235,47 @@ code { font-size: 0.9em; }
 .card .gap { font-size: 1.05rem; margin: 4px 0; }
 .card .gap strong { font-size: 1.25rem; }
 .card .stats { font-size: 0.85rem; color: var(--muted); margin: 0; }
+.card .totals, .card .gains {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  margin: 10px 0;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.card .totals strong, .card .gains strong { display: block; font-size: 1rem; color: var(--text); }
+.card .totals > :first-child { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 6px; }
+.card .totals > :first-child strong { font-size: 1.4rem; line-height: 1.2; }
+.card .gains { grid-template-columns: repeat(3, 1fr); }
+.card .gains strong { font-size: 0.85rem; }
+.card .gains .up { color: var(--up); }
+.card .gains .down { color: var(--down); }
+.card .next { overflow-x: auto; }
+.card .next summary { cursor: pointer; color: var(--accent); margin-top: 8px; }
+@media (max-width: 1130px) {
+  .cards:has(> .card:nth-child(4):last-child) {
+    gap: 8px;
+    .card { padding: 10px; border-left-width: 3px; overflow-wrap: anywhere; }
+    .title { display: block; font-size: 0.85rem; }
+    .rank { font-size: 1.75rem; }
+    .real, .real strong, .next summary { font-size: 0.85rem; }
+    .real summary { display: block; }
+    .totals, .gains { grid-template-columns: 1fr; gap: 3px; margin: 6px 0; }
+    .totals > div, .gains > div { display: flex; align-items: baseline; justify-content: space-between; }
+    .totals > :first-child strong { font-size: 1.05rem; }
+    .totals strong { font-size: 0.9rem; }
+    .gains { border-top: 1px solid var(--border); padding-top: 6px; }
+    .next-table { overflow-wrap: normal; }
+  }
+}
+@media (max-width: 759px) {
+  .cards:has(> .card:nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 369px) {
+  .cards:has(> .card:nth-child(4):last-child) { grid-template-columns: minmax(0, 1fr); }
+}
+.chart-heading select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
 .card.absent { border-left-style: dashed; }
 
 .up { color: var(--up); }

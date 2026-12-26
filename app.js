@@ -6,7 +6,7 @@
   const STORAGE_KEY = "powerrank.selected";
   const VIEW_KEY = "powerrank.view";
   const CHART_RANGE_KEY = "powerrank.chartRange";
-  const CHART_RANGE_DAYS = { "1w": 7, "1m": 30, "2m": 60, "3m": 90, "1y": 365 };
+  const CHART_RANGE_DAYS = { "1w": 7, "1m": 30, "2m": 60, "3m": 90, "1y": 365, all: null };
   const TABLE_ROWS = 30;
   const NEXT_ROWS = 5;
 
@@ -284,9 +284,11 @@
     const parts = [];
     if (definite.length) parts.push(`${definite.length} unregistered above`);
     if (possible.length) parts.push(`${possible.length} uncertain`);
-    wrap.append(el("span", { class: "muted" }, ` · ${parts.join(", ")}`));
-    const detail = absentList([...definite, ...possible], "show");
-    if (detail) wrap.append(" ", detail);
+    const detail = absentList([...definite, ...possible], "details");
+    if (detail) {
+      detail.querySelector("summary").after(el("div", { class: "muted" }, parts.join(", ")));
+      wrap.append(" ", detail);
+    }
     return wrap;
   }
 
@@ -399,6 +401,69 @@
     return `Not on any list today (unregistered?). Last seen ${where} on ${p.last_active}.`;
   }
 
+  function daysBefore(date, days) {
+    return new Date(Date.parse(date) - days * 86400000).toISOString().slice(0, 10);
+  }
+
+  async function loadProgress(file) {
+    const response = await fetch(`data/backfill/${file}.csv`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`);
+    // Both trial exports contain only character keys, ISO dates, numbers and source IDs.
+    for (const line of (await response.text()).trim().split(/\r?\n/).slice(1)) {
+      const [key, date, vita, mana, power, source, exp] = line.split(",");
+      const p = player(key);
+      if (!p) continue;
+      if (file === "stats") {
+        (p.totals ??= new Map()).set(date, { vita: +vita, mana: +mana, power: +power, source });
+      } else {
+        (p.exp ??= new Map()).set(date, +exp);
+        (p.gains ??= new Map()).set(date, { vita: +vita, mana: +mana });
+      }
+    }
+  }
+
+  function reconstructStats(observed, gains, allowEarlier) {
+    const history = new Map(observed);
+    const dates = new Set([...observed.keys(), ...gains.keys()]);
+    let anchor, vita, mana;
+    const firstObserved = [...observed.keys()].sort()[0];
+    for (const date of [...dates].sort().reverse()) {
+      if (!allowEarlier && date < firstObserved) break;
+      const actual = observed.get(date);
+      if (actual) {
+        anchor = date;
+        ({ vita, mana } = actual);
+      }
+      const gain = gains.get(date);
+      if (!anchor || !gain) continue;
+      // A dated balance includes that day's gain. Undo it only for earlier dates.
+      if (!actual) {
+        history.set(date, { vita, mana, power: vita + 2 * mana, anchor, extrapolated: date < firstObserved });
+      }
+      vita -= gain.vita;
+      mana -= gain.mana;
+      if (vita < 0 || mana < 0) anchor = null;
+    }
+    return history;
+  }
+
+  function statSummary(p) {
+    const t = p.today;
+    const totals = el("div", { class: "totals" });
+    for (const [label, value] of [["Power", t.power], ["HP", t.vita], ["MP", t.mana]]) {
+      totals.append(el("div", {}, label, el("strong", {}, fmt(value))));
+    }
+    if (p.totals.size < 2) return totals;
+    const gains = el("div", { class: "gains" });
+    for (const days of [1, 7, 30]) {
+      const past = p.totals.get(daysBefore(t.date, days));
+      const gain = past ? t.power - past.power : null;
+      const direction = gain > 0 ? "up" : gain < 0 ? "down" : "";
+      gains.append(el("div", {}, `${days}d power`, el("strong", { class: direction }, (gain > 0 ? "+" : "") + fmt(gain))));
+    }
+    return el("div", {}, totals, gains);
+  }
+
   function renderCards() {
     const cards = document.getElementById("cards");
     cards.replaceChildren();
@@ -427,19 +492,10 @@
       if (today) {
         card.append(...rankHeader(p, lastDay));
         if (today.rank != null) card.append(realRankNode(p));
-        card.append(nextTable(p));
-        card.append(
-          el(
-            "p",
-            { class: "stats" },
-            today.power != null
-              ? `Power ${fmt(today.power)} · Vita ${fmt(today.vita)} · Mana ${fmt(today.mana)}`
-              : today.stats_status === "no_page"
-              ? "No character page."
-              : "Own stats are hidden on the character page."
-          )
-        );
-        card.append(el("p", { class: "stats" }, `as of ${today.date}`));
+        if (today.power != null) card.append(statSummary(p));
+        else card.append(el("p", { class: "stats" }, today.stats_status === "no_page"
+          ? "No character page." : "Own stats are hidden on the character page."));
+        card.append(el("p", { class: "stats" }, `as of ${today.date}`), nextTable(p));
       } else {
         card.classList.add("absent");
         card.append(
@@ -454,66 +510,164 @@
 
   // ------------------------------------------------------------------ chart
 
+  function periodKey(date, period) {
+    if (period === "year") return date.slice(0, 4);
+    if (period === "month") return date.slice(0, 7);
+    if (period === "week") return daysBefore(date, (new Date(date).getUTCDay() + 6) % 7);
+    return date;
+  }
+
+  function groupHistory(datasets, latest, period, exp, days) {
+    const labels = new Set();
+    if (days) {
+      for (let i = 0; i < days; i++) labels.add(periodKey(daysBefore(latest, i), period));
+    }
+    const groups = datasets.map(({ data }) => {
+      const entries = new Map();
+      for (const point of data) {
+        if (point.y == null) continue;
+        const key = periodKey(point.x, period);
+        labels.add(key);
+        // Spending is additive; balances and ranks use the last available reading.
+        entries.set(key, exp ? (entries.get(key) ?? 0) + point.y : { ...point, date: point.x, x: key });
+      }
+      return entries;
+    });
+    const dates = [...labels].sort();
+    datasets.forEach((dataset, i) => {
+      dataset.data = dates.map((date) => groups[i].get(date) ?? (exp ? null : { x: date, y: null }));
+      if (exp) {
+        dataset.borderWidth = 0;
+        dataset.maxBarThickness = 32;
+      } else {
+        const maxDays = { day: 1, week: 7, month: 31, year: 366 }[period];
+        dataset.spanGaps = true;
+        dataset.segment = { borderDash: ({ p0, p1 }) =>
+          Date.parse(p1.raw.x) - Date.parse(p0.raw.x) > maxDays * 86400000 ? [6, 4] : [] };
+        dataset.tension = 0;
+      }
+    });
+    return dates;
+  }
+
   function renderChart() {
     if (typeof Chart === "undefined") return;
     const dates = data.players.dates;
     const inPath = view === "path";
-    const showReal = !inPath && document.getElementById("show-real").checked;
+    const metric = document.getElementById("metric");
+    const rank = metric.value === "rank";
+    const exp = metric.value === "exp";
+    const relativeInput = document.getElementById("relative");
+    relativeInput.disabled = exp;
+    const relative = !exp && relativeInput.checked;
+    const absoluteRank = rank && !relative;
+    const realInput = document.getElementById("show-real");
+    realInput.disabled = inPath || !rank;
+    const showReal = rank && !inPath && realInput.checked;
     const latest = dates[dates.length - 1];
-    const cutoff = new Date(Date.parse(`${latest}T00:00:00Z`) - (CHART_RANGE_DAYS[chartRange] - 1) * 86400000)
-      .toISOString().slice(0, 10);
+    // Include the baseline day for changes so the chart agrees with the gain cards.
+    const cutoff = chartRange === "all" ? "" : daysBefore(latest, CHART_RANGE_DAYS[chartRange] - (relative ? 0 : 1));
     const visibleDates = dates.map((date, i) => ({ date, i })).filter(({ date }) => date >= cutoff);
     const datasets = [];
-    const values = [];
     let firstWithData = null;
 
     selected.forEach((key, index) => {
       const p = player(key);
       if (!p) return;
-      const points = visibleDates.map(({ date, i }) => {
+      const points = rank ? visibleDates.map(({ date, i }) => {
         if (showReal) {
           const real = realRankOn(p, i);
           return { x: date, y: real ? real.rank : null, real };
         }
         return { x: date, y: viewRankOn(p, i) };
-      });
+      }) : Array.from((exp ? p.exp : p.history ?? p.totals) ?? [])
+        .filter(([date]) => date >= cutoff && date <= latest)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, row]) => ({ x: date, y: exp ? row : row[metric.value], row: exp ? null : row }));
+      const start = points.find((point) => point.y != null);
+      if (!start) return;
+      const baseline = start.y;
       points.forEach((pt) => {
         if (pt.y == null) return;
-        values.push(pt.y);
+        if (relative && start.row?.anchor) pt.estimatedBaseline = true;
+        if (relative) pt.y = rank ? baseline - pt.y : pt.y - baseline;
         if (firstWithData == null || pt.x < firstWithData) firstWithData = pt.x;
       });
       datasets.push({
-        label: showReal ? `${p.name} (real)` : inPath && p.path ? `${p.name} (${pathName(p.path)})` : p.name,
+        label: showReal ? `${p.name} (real)` : rank && inPath && p.path ? `${p.name} (${pathName(p.path)})` : p.name,
         data: points,
         borderColor: color(index),
         backgroundColor: color(index),
+        pointStyle: (ctx) => ctx.raw?.row?.anchor ? "triangle" : "circle",
+        pointBackgroundColor: (ctx) => ctx.raw?.row?.anchor ? "#fff" : color(index),
         borderWidth: 2,
-        pointRadius: visibleDates.length > 120 ? 0 : 3,
+        pointRadius: rank && points.length > 120 ? 0 : (ctx) => ctx.raw?.row?.anchor ? 4 : 3,
+        segment: rank || exp ? undefined : { borderDash: ({ p0, p1 }) =>
+          p1.parsed.x - p0.parsed.x > 86400000 ? [6, 4] : [] },
         pointHoverRadius: 5,
-        tension: 0.15,
+        tension: rank ? 0.15 : 0,
         spanGaps: false,
       });
     });
 
-    const maxRank = values.length ? Math.max(...values) : 100;
+    const interval = document.getElementById("interval");
+    const all = chartRange === "all";
+    interval.hidden = !all;
+    const days = CHART_RANGE_DAYS[chartRange];
+    const period = all ? (interval.value === "auto" ? (rank ? "week" : "year") : interval.value)
+      : days > 90 ? "month" : days > 30 ? "week" : "day";
+    const labels = exp || all ? groupHistory(datasets, latest, period, exp, days) : undefined;
+    const note = document.getElementById("chart-note");
+    const notes = [];
+    if (datasets.length < selected.length) notes.push(datasets.length ? "Only characters with data in this period are plotted." : "No data for this selection and period.");
+    if (relative) notes.push("Change from each character's first observation in this period. Positive values mean improvement.");
+    if (relative && showReal) notes.push("Uses the best end of each estimated rank range.");
+    if (all) notes.push(`${exp ? "Recorded EXP spent" : "Last available value"} per ${period}${period === "week" ? " (Monday start)" : ""}. Empty periods omitted.`);
+    if (!exp && (all || !rank)) notes.push("Dashed lines bridge missing periods.");
+    if (exp) notes.push(all ? "Source: StatAddict." : `StatAddict: recorded spending per ${period}${period === "week" ? " (starting Monday)" : ""} in the selected range. Missing records are unknown, not zero.`);
+    else if (!rank) {
+      notes.push("Filled circles: observed.");
+      if (datasets.some((ds) => ds.data.some((pt) => pt.row?.anchor))) {
+        notes.push("Open triangles: estimated from StatAddict gains.");
+      }
+      if (datasets.some((ds) => ds.data.some((pt) => pt.row?.extrapolated))) {
+        notes.push("Estimates before the first observation are low confidence.");
+      }
+    }
+    note.textContent = notes.join(" ");
+    note.hidden = !notes.length;
+    const ranks = absoluteRank ? datasets.flatMap(ds => ds.data.map(pt => pt.y).filter(y => y != null)) : [];
+    const minRank = ranks.length ? Math.min(...ranks) : 1;
+    const maxRank = ranks.length ? Math.max(...ranks) : 100;
     const step = maxRank <= 30 ? 5 : maxRank <= 150 ? 10 : maxRank <= 400 ? 25 : maxRank <= 700 ? 50 : 100;
+    const yMin = Math.max(1, Math.floor((minRank - 2) / step) * step);
     const yMax = Math.ceil((maxRank + 2) / step) * step;
     // Start the axis at the earliest plotted point rather than an empty stretch before data began.
-    const xMin = firstWithData ?? (visibleDates.length ? visibleDates[0].date : latest);
-    const ticks = [1];
-    for (let value = step; value <= yMax; value += step) ticks.push(value);
+    const xMin = firstWithData === latest ? daysBefore(latest, 1) : firstWithData ?? visibleDates[0].date;
+    const ticks = yMin === 1 ? [1] : [];
+    for (let value = Math.max(step, yMin); value <= yMax; value += step) ticks.push(value);
 
     if (chart) chart.destroy();
     chart = new Chart(document.getElementById("chart"), {
-      type: "line",
-      data: { datasets },
+      type: exp ? "bar" : "line",
+      data: { datasets, labels },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
-        interaction: { mode: "nearest", axis: "x", intersect: false },
+        interaction: { mode: labels ? "index" : "nearest", axis: "x", intersect: false },
         scales: {
-          x: {
+          x: labels ? {
+            type: "category",
+            ticks: {
+              maxRotation: 0, autoSkipPadding: 12,
+              callback(value) {
+                const date = this.getLabelForValue(value);
+                return !all && date.length === 10 ? date.slice(5) : date;
+              },
+            },
+            grid: { display: false },
+          } : {
             type: "time",
             min: xMin,
             max: latest,
@@ -521,9 +675,13 @@
             ticks: { maxRotation: 0, autoSkipPadding: 16 },
             grid: { display: false },
           },
-          y: {
-            reverse: true, // rank 1 at the top
-            min: 1,
+          y: !absoluteRank ? {
+            title: { display: true, text: rank ? "Places gained" : metric.selectedOptions[0].text + (relative ? " change" : "") },
+            ticks: exp ? { callback: (value) => `${fmt(value)}B` } : {},
+            beginAtZero: relative || exp,
+          } : {
+            reverse: true,
+            min: yMin,
             max: yMax,
             title: { display: true, text: inPath ? "Rank within path (1 = top)" : "Rank (1 = top)" },
             afterBuildTicks: (scale) => {
@@ -536,11 +694,20 @@
           tooltip: {
             callbacks: {
               label: (ctx) => {
+                if (!absoluteRank) return `${ctx.dataset.label}: ${relative && ctx.parsed.y > 0 ? "+" : ""}${fmt(ctx.parsed.y)}${exp ? "B" : ""}`;
                 const real = ctx.raw.real;
                 if (real && real.max !== real.rank) {
                   return `${ctx.dataset.label}: #${real.rank}–#${real.max}`;
                 }
                 return `${ctx.dataset.label}: #${ctx.parsed.y}`;
+              },
+              afterLabel: ({ raw }) => {
+                const row = raw?.row;
+                const date = raw?.date && period !== "day" ? raw.date : "";
+                if (!row) return date;
+                const source = row.anchor ? `Estimated from ${row.anchor} via StatAddict${row.extrapolated ? " (low confidence)" : ""}`
+                  : `Observed: ${row.source === "bils.ca" ? "Bils" : "tracker"}${raw.estimatedBaseline ? " (estimated baseline)" : ""}`;
+                return date ? `${date} · ${source}` : source;
               },
             },
           },
@@ -653,6 +820,14 @@
       return;
     }
 
+    await Promise.allSettled([loadProgress("stats"), loadProgress("stataddict")]);
+    for (const p of Object.values(data.players.players)) {
+      if (p.today?.power != null) (p.totals ??= new Map()).set(p.today.date, p.today);
+      if (p.gains && p.totals?.size > 1) {
+        // Earlier Miracle and zvyr gains exceed their first recorded HP balance.
+        p.history = reconstructStats(p.totals, p.gains, p.key === "inkey" || p.key === "aero");
+      }
+    }
     const present = Object.values(data.players.players).filter((p) => p.today).length;
     const updated = data.players.generated_at.slice(0, 16).replace("T", " ");
     const days = data.players.dates.length;
@@ -674,6 +849,9 @@
     });
     document.getElementById("show-real").disabled = view === "path";
     document.getElementById("show-real").addEventListener("change", renderChart);
+    document.getElementById("metric").addEventListener("change", renderChart);
+    document.getElementById("interval").addEventListener("change", renderChart);
+    document.getElementById("relative").addEventListener("change", renderChart);
     document.querySelectorAll('input[name="chart-range"]').forEach((input) => {
       input.checked = input.value === chartRange;
       input.addEventListener("change", () => {

@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NexusTK Power Rank Tracker</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=9c055d5">
 </head>
-<body>
+<body class="wide">
   <header>
     <nav class="nav"><a href="./" aria-current="page">Tracker</a><a href="directory.html">Players</a></nav>
     <h1>NexusTK Power Rank Tracker</h1>
@@ -37,16 +37,35 @@
 
     <section class="panel">
       <div class="chart-heading">
-        <h2>Rank over time</h2>
-        <fieldset class="segmented" aria-label="Rank chart period">
+        <h2>Progression</h2>
+        <div class="chart-controls">
+          <select id="metric" aria-label="Chart metric">
+            <option value="rank">Rank</option>
+            <option value="power">Power</option>
+            <option value="vita">HP (Vita)</option>
+            <option value="mana">MP (Mana)</option>
+            <option value="exp">EXP spent on stats</option>
+          </select>
+          <select id="interval" aria-label="All history grouping" hidden>
+            <option value="auto">Auto grouping</option>
+            <option value="day">Daily</option>
+            <option value="week">Weekly</option>
+            <option value="month">Monthly</option>
+            <option value="year">Yearly</option>
+          </select>
+          <label class="toggle"><input type="checkbox" id="relative"> Change since start</label>
+        </div>
+        <fieldset class="segmented" aria-label="Chart period">
           <label><input type="radio" name="chart-range" value="1w"> 1w</label>
           <label><input type="radio" name="chart-range" value="1m"> 1m</label>
           <label><input type="radio" name="chart-range" value="2m"> 2m</label>
           <label><input type="radio" name="chart-range" value="3m"> 3m</label>
           <label><input type="radio" name="chart-range" value="1y"> 1y</label>
+          <label><input type="radio" name="chart-range" value="all"> All</label>
         </fieldset>
       </div>
-      <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Line chart of rank over time"></canvas></div>
+      <p id="chart-note" class="muted" hidden></p>
+      <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Character progression"></canvas></div>
     </section>
 
     <section class="panel">
@@ -85,6 +104,6 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
   <script src="common.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=rank-bounds-1"></script>
 </body>
 </html>
