@@ -8,9 +8,9 @@
 </head>
 <body class="wide">
   <header>
-    <nav class="nav"><a href="./">Tracker</a><a href="directory.html" aria-current="page">Players</a></nav>
+    <nav class="nav"><a href="./">Tracker</a><a href="directory.html" aria-current="page">Players</a><a href="top100.html">Analysis</a></nav>
     <h1>Player power list</h1>
-    <p class="sub">Official rankings and all known players in one table. Click a column to sort; use the checkbox menus to combine filters. Hover over power for its check date. <a href="#chart">View chart</a>. <span id="directory-meta" class="muted"></span></p>
+    <p class="sub">Click the graph beside a name for stat history. Click a column to sort; use the checkbox menus to combine filters. Hover over power for its check date. <a href="#chart">View chart</a>. <span id="directory-meta" class="muted"></span></p>
   </header>
   <main>
     <section class="toolbar player-filters">
@@ -34,8 +34,32 @@
       <div class="chart-wrap rankings-chart"><canvas id="rank-chart" role="img" aria-label="Power by official rank"></canvas><p id="chart-status" class="muted" hidden></p></div>
     </section>
   </main>
+  <dialog id="stat-dialog" aria-labelledby="stat-title">
+    <div class="chart-heading">
+      <h2 id="stat-title"></h2>
+      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    </div>
+    <div class="chart-heading">
+      <strong>Power over time</strong>
+      <div class="chart-controls">
+        <label>Range <select id="stat-range">
+          <option value="7">1w</option><option value="30" selected>1m</option>
+          <option value="60">2m</option><option value="90">3m</option>
+          <option value="180">6m</option><option value="365">1y</option><option value="0">All</option>
+        </select></label>
+      </div>
+    </div>
+    <p id="stat-status" class="muted" role="status"></p>
+    <div class="chart-wrap" hidden><canvas id="stat-chart" role="img" aria-label="Historical power"></canvas></div>
+    <div class="stat-scroll" hidden>
+      <table class="board">
+        <thead><tr><th>Date</th><th class="num">Power</th><th class="num">Vita</th><th class="num">Mana</th><th>Evidence</th></tr></thead>
+        <tbody id="stat-rows"></tbody>
+      </table>
+    </div>
+  </dialog>
   <footer class="muted">
-    <p>Power is vita + 2 × mana. Unknown current power shows “-” instead of a last-known value. Only observed power is displayed; ranking bounds and mark-based minimums show “-”. Hover over observed power for its check date. Power, vita and mana are grey when their check date is more than five days old. Estimates do not assign an unofficial rank. “To next” applies only when the player and the next better-ranked player have visible power.</p>
+    <p>Power is vita + 2 × mana. “Est.” uses historical passes, assuming hidden power hasn't changed. “Est. (gap)” means rankings were missing between observations; ≤ is an upper bound only. Hover for dates and the comparison player. “To next” uses the closest higher rank with measured or estimated power when your power is known. Unknown power shows “-”. Stats older than five days are grey.</p>
     <p>Last active is the most recent directory date when an official clan or subpath list marked the player active (played within the previous 15 days). It is not an exact login date. N/A means no active observation has been recorded yet. The A–Z and current ranking lists confirm registration when no newer membership flag says otherwise. Activity and registration remain available in the filters. Hover over a subpath icon for its name. Path icons from <a href="https://www.nexusatlas.com/userlist.php">Nexus Atlas</a>; mark and subpath icons provided by the site owner.</p>
   </footer>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>

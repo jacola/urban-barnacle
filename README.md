@@ -12,6 +12,13 @@ on their character pages.
 
 ## What the site shows
 
+**Analysis** (`top100.html`) compares class mix and power for the Top 100,
+250, 500 or 1000, including published ties. Each historical sample uses that day's membership.
+The optional midpoint toggle includes two-sided estimates, not upper bounds.
+The leaderboards compare the first and last snapshots of the selected period.
+Players absent at the start are listed separately from ranked entrants;
+power gains require measurements on both dates.
+
 The **Tracker** (`index.html`) follows selected characters over time.
 **Players** (`directory.html`) joins the official Top 1000 and per-path Top 250
 with the A–Z character indexes and the clan/subpath lists linked from
@@ -22,10 +29,9 @@ the path rank; path remains available as a filter. Checkbox menus filter multipl
 values within each category, including activity and registration even though
 these are no longer separate columns. Subpaths display icons only, with names
 available on hover and to screen readers. Power evidence is
-separated into observed values and unknowns. Only observed power is displayed;
-unknown, cached last-known power, ranking bounds and mark minimums display `-`.
-Power figures have no inequality symbols or “last known” suffix. Hover over
-observed power for its check date. Unknown values sort after observed values.
+separated into observed, estimated and unknown values, sorted in that order.
+Cached stats, ordinary ranking bounds and mark minimums alone display `-`.
+Hover over power for the observation date or estimate source.
 Power, vita and mana turn grey when their check date is more than five days old;
 newer figures keep the normal text color.
 The four path icons are copied locally from Nexus Atlas. Mark and subpath
@@ -47,7 +53,8 @@ The old `rankings.html` address redirects to the chart on Players.
   (Warriors, Rogues, Mages, Poets). Kept in the URL as `view=path`.
 * **Cards** – current rank and daily change (both overall and within path),
   real rank (with the list of unregistered players above), the nearest five
-  better-ranked players with visible stats and the power needed to pass each,
+  better-ranked players with measured or estimated power (plus the closest
+  measured target if outside those five), the power needed to pass each,
   and the character's stats.
 * **Chart** – rank over time (1 at the top) for the last 7, 30, 60, 90 or 365 days
   of snapshots (1w / 1m / 2m / 3m / 1y), starting no earlier than the first
@@ -70,16 +77,34 @@ limits how long a missing player keeps counting (default: forever).
 
 The four per-path pages each list a Top 250. They add only a handful of
 characters that are not already in the overall Top 1000, but they reveal each
-player's path and exact rank within it. A player who drops out of the overall
+player's path and exact rank within it. For players never listed on a path page,
+the build infers the path from titles unique to one path in the archive
+(for example, Essence is a poet). This does not assign a path rank.
+A player who drops out of the overall
 Top 1000 but is still on a path page is still registered and is not counted
 as unregistered for real rank.
 
 ### Power to next
 
-Many players hide their stats, so "power to next" is measured against the
-nearest better-ranked player whose stats are visible (the number of hidden
-players skipped is shown). Tied ranks are skipped because they share the same
-power.
+History compares against the nearest better-ranked player with visible stats.
+Cards and Players also consider closer estimated targets. Tied ranks are skipped.
+For a hidden player, the build checks when a visible player moved from below
+to immediately above them among visible rivals in the overall rankings.
+Their measured power before and after brackets the crossing, assuming the hidden
+player's power stayed constant. Missing days are labelled `Est. (gap)`.
+If only the later measurement is available, including a first appearance below
+a visible rival, `Est. ≤` shows an upper bound, not a confirmed crossing.
+These historical estimates can go stale. They never supply vita, mana, rank
+chart points or real-rank inputs. Estimated gaps subtract measured own power and
+are sorted by their upper endpoint.
+
+The graph icon on Players opens a dated table and power graph for 1w, 1m,
+2m, 3m, 6m, 1y or all available history. Blue points are recorded stats.
+Orange marks show pass ranges or upper bounds on evidence dates only.
+When a hidden player overtakes someone, the upper endpoint comes from the
+nearest visible player above. The lower endpoint uses measured power or a
+direct pass floor from someone now below, assuming no power loss. Inferred
+overtakes are never reused as evidence for further estimates.
 
 ## Layout
 
@@ -92,6 +117,7 @@ power.
 | `data/players.json` | Per-player daily series (rank, power to next, real-rank extras), current state and last-known power for every player ever seen. What the site reads. Derived. |
 | `data/directory.json` | Latest full directory with links to its A–Z and clan/subpath sources, refreshed daily. Activity and membership are a current snapshot rather than historical rank data. |
 | `data/history.json` | Human-readable daily record (stats, next player, real rank) for the `config.json` characters. Derived. |
+| `data/stat-history.json` | Loaded when opening a player graph. Maps player and date to `[vita, mana]` or pass evidence. Snapshots take precedence over optional `data/backfill/stats.csv` totals. |
 | `index.html`, `app.js` | The tracker page (Chart.js via CDN). |
 | `rankings.html` | Redirect from the former separate rankings page to the Players chart. |
 | `common.js`, `style.css` | Shared helpers and styles. |

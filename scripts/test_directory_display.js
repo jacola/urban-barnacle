@@ -8,10 +8,11 @@ const source = fs.readFileSync(path.join(__dirname, "../directory.js"), "utf8")
   .replace("  main();", `
     directoryDate = "2026-10-13";
     rankingDate = "2026-10-13";
-    globalThis.testFns = { evidence, evidenceText, sortValue, statClass };
+    globalThis.testFns = { evidence, evidenceText, sortValue, statClass, addEstimatedGaps, historyPoints };
   `);
-const context = { window: { PR: { fmt: n => new Intl.NumberFormat("en-US").format(n) } } };
+const context = { window: {} };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "../common.js"), "utf8"), context);
 vm.runInContext(source, context);
 const { evidence, evidenceText, sortValue, statClass } = context.testFns;
 
@@ -33,4 +34,22 @@ assert.equal(evidenceText(evidence({ stats: { power: 123, date: "2026-10-13" } }
 const dateAgo = days => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 assert.equal(statClass(dateAgo(5)), "num");
 assert.equal(statClass(dateAgo(6)), "num stale-stat");
+const estimate = { lo: 110, hi: 120, date: "2026-10-12", name: "Rival" };
+const target = { rank: 2, today: { estimate } };
+const own = { rank: 3, today: { power: 105, next: { rank: 1, gap: 30 } } };
+for (const row of [own, target]) row.evidence = evidence(row);
+context.testFns.addEstimatedGaps([own, target]);
+assert.equal(evidenceText(target.evidence), "Est. 110–120");
+assert.equal(sortValue(own, "gap"), 15);
+assert.equal(context.window.PR.estimateText(own.estimatedTarget.evidence.estimate, 105), "Est. 5–15");
+assert.equal(context.window.PR.estimateText({ ...estimate, gap: true }, 115), "Est. (gap) 0–5");
+assert.equal(context.window.PR.estimateText({ hi: 120 }, 105), "Est. ≤15");
+assert.equal(evidenceText(evidence({ today: { estimate, power: 112 } })), "112");
+const days = { "2026-09-13": [20, 40], "2026-09-14": [30, 40], "2026-10-12": estimate };
+const points = context.testFns.historyPoints(days, null, "2026-10-13", 30);
+assert.equal(points.length, 2);
+assert.equal(points[0].y, 110);
+assert.equal(points[1].estimate, estimate);
+assert.equal(points[1].vita, undefined);
+assert.equal(context.testFns.historyPoints(days, null, "2026-10-13", 0).length, 3);
 console.log("Directory display regression checks passed.");

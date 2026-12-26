@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analysis · NexusTK Power Rank Tracker</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="wide">
+  <header>
+    <nav class="nav"><a href="./">Tracker</a><a href="directory.html">Players</a><a href="top100.html" aria-current="page">Analysis</a></nav>
+    <h1 id="analysis-title">Top 100 analysis</h1>
+    <p id="analysis-status" class="sub muted" role="status">Loading rankings…</p>
+  </header>
+  <main id="analysis" hidden>
+    <section class="toolbar">
+      <fieldset class="segmented" id="scope" aria-label="Ranking group">
+        <label><input type="radio" name="scope" value="100" checked> Top 100</label>
+        <label><input type="radio" name="scope" value="250"> Top 250</label>
+        <label><input type="radio" name="scope" value="500"> Top 500</label>
+        <label><input type="radio" name="scope" value="1000"> Top 1000</label>
+      </fieldset>
+      <label>Compare over <select id="period">
+        <option value="7">1w</option><option value="30" selected>1m</option><option value="60">2m</option>
+        <option value="90">3m</option><option value="180">6m</option><option value="365">1y</option><option value="0">All</option>
+      </select></label>
+      <label><input type="checkbox" id="estimates"> Include midpoints of two-sided power estimates</label>
+    </section>
+    <div id="metrics" class="analysis-grid"></div>
+    <div class="analysis-grid">
+      <section class="panel">
+        <h2>Class mix</h2>
+        <div class="chart-wrap"><canvas id="classes" role="img" aria-label="Current ranking group by class"></canvas></div>
+      </section>
+      <section class="panel">
+        <h2>Power by class</h2>
+        <div class="chart-wrap"><canvas id="comparison" role="img" aria-label="Minimum, average and maximum power by class"></canvas></div>
+      </section>
+    </div>
+    <section class="panel">
+      <h2>Power over time</h2>
+      <p class="muted" id="coverage"></p>
+      <div class="chart-wrap"><canvas id="trend" role="img" aria-label="Daily power statistics for the selected ranking group"></canvas></div>
+    </section>
+    <div class="analysis-grid" id="leaders"></div>
+  </main>
+  <footer class="muted">
+    <p>Official rankings include ties in the published list. Power statistics describe the available sample, not necessarily the strongest or weakest player. Hidden stats and changing membership can shift the average. The entry threshold is the power at the last qualifying rank, not the lowest visible power.</p>
+    <p>Estimates use the midpoint of the latest two-sided pass range, assuming unchanged power until a new observation or estimate. One-sided bounds are excluded. Power gains always use measurements at both dates.</p>
+  </footer>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+  <script src="common.js"></script>
+  <script src="top100.js"></script>
+</body>
+</html>

@@ -54,5 +54,17 @@ window.PR = (function () {
     return players;
   }
 
-  return { PATH_NAMES, fmt, charUrl, pathName, pathPlural, el, link, seriesDelta, deltaNode, loadJson, loadPlayers };
+  function estimateText(e, base = 0) {
+    if (e.lo == null) return `Est. ≤${fmt(e.hi - base)}`;
+    return `${e.gap ? "Est. (gap)" : "Est."} ${fmt(Math.max(0, e.lo - base))}–${fmt(e.hi - base)}`;
+  }
+
+  function estimateTitle(e) {
+    if (e.ceiling) return `Moved ahead of ${e.name} between ${e.start} and ${e.date}. Lower bound from ${e.floor} (${e.floor_date}), assuming no power loss; upper bound from ${e.ceiling}.${e.gap ? " Some rankings were missing." : ""}`;
+    if (e.lo == null) return `Upper bound only: ranked below ${e.name} on ${e.date}. No measured crossing.`;
+    return `${e.name} moved ahead between ${e.start} and ${e.date}${e.gap ? " (missing rankings)" : ""}. Assumes unchanged hidden power.`;
+  }
+
+  return { PATH_NAMES, fmt, charUrl, pathName, pathPlural, el, link, seriesDelta, deltaNode, loadJson, loadPlayers,
+    estimateText, estimateTitle };
 })();

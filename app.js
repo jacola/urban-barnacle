@@ -292,7 +292,7 @@
     return wrap;
   }
 
-  // Better-ranked players with visible stats today, nearest first (ties with own rank excluded).
+  // Keep the nearest measured target even when estimates fill the table.
   // In the path view only players of the same path count, ordered by their path rank.
   function visibleAbove(p, limit) {
     const own = p.today;
@@ -303,14 +303,18 @@
     for (const key of data.players.keys) {
       const q = player(key);
       const t = q.today;
-      if (!t || t.power == null) continue;
+      if (!t || (t.power == null && !t.estimate)) continue;
+      if (t.estimate && own.power != null && t.estimate.hi <= own.power) continue;
       if (inPath && q.path !== p.path) continue;
       const rank = inPath ? t.path_rank : t.rank;
       if (rank == null || rank >= ownRank) continue;
-      rows.push({ key, name: q.name, rank, power: t.power });
+      rows.push({ key, name: q.name, rank, power: t.power, estimate: t.estimate });
     }
-    rows.sort((a, b) => b.rank - a.rank);
-    return rows.slice(0, limit);
+    rows.sort((a, b) => b.rank - a.rank || Number(!!a.estimate) - Number(!!b.estimate));
+    const nearest = rows.slice(0, limit);
+    const measured = rows.find(r => !r.estimate);
+    if (measured && !nearest.includes(measured)) nearest.push(measured);
+    return nearest;
   }
 
   function nextTable(p) {
@@ -356,7 +360,10 @@
     const body = el("tbody");
     rows.forEach((r, index) => {
       const cell = el("td", { class: "num" });
-      if (!known) {
+      if (r.estimate) {
+        cell.title = window.PR.estimateTitle(r.estimate);
+        cell.append(window.PR.estimateText(r.estimate, today.power ?? 0));
+      } else if (!known) {
         cell.append(fmt(r.power));
       } else {
         const gap = r.power - today.power;
@@ -366,9 +373,14 @@
       body.append(el("tr", {}, el("td", { class: "num muted" }, `#${r.rank}`), el("td", {}, link(r.key, r.name)), cell));
     });
     table.append(body);
-    wrap.append(table);
-    if (!known) wrap.append(el("p", { class: "stats" }, "Own stats are hidden, so the gap is unknown."));
-    else if (hiddenBetween > 0) wrap.append(el("p", { class: "stats" }, `${hiddenBetween} player${hiddenBetween === 1 ? "" : "s"} with hidden stats between #${ownRank} and #${rows[0].rank}.`));
+    const target = rows[0];
+    const amount = target.estimate ? window.PR.estimateText(target.estimate, today.power ?? 0) : fmt(target.power - today.power);
+    const gap = known ? ` · ${amount} power needed` : "";
+    const title = target.estimate ? window.PR.estimateTitle(target.estimate) : "";
+    const details = el("details", {}, el("summary", { title }, `#${target.rank} ${target.name}${gap}`), table);
+    wrap.append(details);
+    if (!known) details.append(el("p", { class: "stats" }, "Own stats are hidden, so the gap is unknown."));
+    else if (hiddenBetween > 0) details.append(el("p", { class: "stats" }, `${hiddenBetween} player${hiddenBetween === 1 ? "" : "s"} with hidden stats between #${ownRank} and #${rows[0].rank}.`));
     return wrap;
   }
 
@@ -493,6 +505,8 @@
         card.append(...rankHeader(p, lastDay));
         if (today.rank != null) card.append(realRankNode(p));
         if (today.power != null) card.append(statSummary(p));
+        else if (today.estimate) card.append(el("p", { class: "stats" },
+          `Power: ${window.PR.estimateText(today.estimate)} · ${window.PR.estimateTitle(today.estimate)}`));
         else card.append(el("p", { class: "stats" }, today.stats_status === "no_page"
           ? "No character page." : "Own stats are hidden on the character page."));
         card.append(el("p", { class: "stats" }, `as of ${today.date}`), nextTable(p));

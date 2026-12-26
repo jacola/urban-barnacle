@@ -14,7 +14,7 @@
   };
   const ACTIVITY = ["active", "inactive", "absent", UNKNOWN];
   const REGISTRATION = ["registered", "unregistered", UNKNOWN];
-  const EVIDENCE = ["Observed", UNKNOWN];
+  const EVIDENCE = ["Observed", "Estimated", UNKNOWN];
   const RANKING = ["Top 1000", "Path Top 250 only", "Outside rankings"];
   const ICONS = {
     marks: { "Il San": "il", "Ee San": "ee", "Sam San": "sam", "Sa San": "sa" },
@@ -68,12 +68,32 @@
   function evidence(row) {
     if (row.today?.power != null) return { kind: "Observed", value: row.today.power, date: rankingDate };
     if (row.stats?.power != null && row.stats.date >= directoryDate) return { kind: "Observed", value: row.stats.power, date: row.stats.date };
-    // Bounds, mark minima and cached stats do not establish observed power.
+    const estimate = row.today?.estimate;
+    if (estimate) return { kind: "Estimated", estimate, date: estimate.date };
     return { kind: UNKNOWN };
   }
 
   function evidenceText(e) {
+    if (e.estimate) return window.PR.estimateText(e.estimate);
     return e.value != null ? fmt(e.value) : "-";
+  }
+
+  function addEstimatedGaps(rows) {
+    const ranked = rows.filter(row => row.rank != null).sort((a, b) => a.rank - b.rank);
+    let target;
+    for (let i = 0; i < ranked.length;) {
+      const start = i;
+      while (i < ranked.length && ranked[i].rank === ranked[start].rank) i++;
+      const tied = ranked.slice(start, i);
+      for (const row of tied) {
+        if (target?.evidence.estimate && row.today.power != null &&
+            target.evidence.estimate.hi > row.today.power &&
+            (!row.today.next || target.rank > row.today.next.rank)) {
+          row.estimatedTarget = target;
+        }
+      }
+      target = tied.find(row => row.today.power != null) || tied.find(row => row.evidence.estimate) || target;
+    }
   }
 
   function statClass(date) {
@@ -114,7 +134,7 @@
   function sortValue(row, key) {
     switch (key) {
       case "name": return row.name;
-      case "power": return row.evidence.value ?? null;
+      case "power": return row.evidence.value ?? row.evidence.estimate?.hi ?? null;
       case "vita": return row.today?.vita ?? row.stats?.vita ?? null;
       case "mana": return row.today?.mana ?? row.stats?.mana ?? null;
       case "rank": return row.rank;
@@ -124,7 +144,7 @@
       case "mark": return { "Sa San": 4, "Sam San": 3, "Ee San": 2, "Il San": 1 }[row.mark] ?? (/^Level \d+$/.test(row.mark || "") ? Number(row.mark.slice(6)) / 100 : null);
       case "clan": return row.clans[0];
       case "lastActive": return row.lastActive.sort;
-      case "gap": return row.today?.next?.gap;
+      case "gap": return row.estimatedTarget ? row.estimatedTarget.evidence.estimate.hi - row.today.power : row.today?.next?.gap;
       default: return null;
     }
   }
@@ -132,7 +152,7 @@
   function compare(a, b) {
     // Keep unknown power after observed figures in either sort direction.
     if (sortKey === "power") {
-      const order = { Observed: 0, [UNKNOWN]: 1 };
+      const order = { Observed: 0, Estimated: 1, [UNKNOWN]: 2 };
       const group = order[a.evidence.kind] - order[b.evidence.kind];
       if (group) return group;
     }
@@ -163,8 +183,14 @@
   function renderRow(row) {
     const e = row.evidence;
     const player = el("td", { class: "player", title: row.sources.join(" · ") }, link(row.key, row.name));
+    const label = `Stat history for ${row.name}`;
+    player.append(el("button", { type: "button", class: "link-button history-button", title: label,
+      "aria-label": label, "aria-haspopup": "dialog", onclick: () => openHistory(row) }));
     if (row.tracked) player.append(" ", el("a", { class: "chart-link", href: `./#p=${encodeURIComponent(row.key)}` }, "chart"));
-    const powerTitle = e.value != null ? `Vita + 2 × mana, checked ${e.date}` : "Current power unknown";
+    const powerTitle = e.estimate ? window.PR.estimateTitle(e.estimate)
+      : e.value != null ? `Vita + 2 × mana, checked ${e.date}` : "Current power unknown";
+    const target = row.estimatedTarget;
+    const gapTitle = target ? `${target.name}: ${window.PR.estimateTitle(target.evidence.estimate)}` : row.today?.next?.name || "";
     const vitaDate = row.today?.vita != null ? rankingDate : row.stats?.date;
     const manaDate = row.today?.mana != null ? rankingDate : row.stats?.date;
     const subpath = el("td", { title: row.subpaths.join(", ") }, ...row.subpaths.map((name) => icon("subpaths", name)).filter(Boolean));
@@ -173,7 +199,7 @@
     const path = row.path ? pathName(row.path) : null;
     return el("tr", { class: row.tracked ? "tracked" : "" },
       el("td", { class: "num", title: "Official Top 1000 rank" }, row.rank != null ? fmt(row.rank) : "—"),
-      el("td", { class: "num path-rank", title: row.pathRank != null ? `${path} Top 250 rank` : path ? `${path} path${row.inferredPath ? " inferred from subpath" : ""}; no current path rank` : "Path unknown" },
+      el("td", { class: "num path-rank", title: row.pathRank != null ? `${path} Top 250 rank` : path ? `${path} path${row.inferredPath ? ` inferred from ${row.inferredPath}` : ""}; no current path rank` : "Path unknown" },
         row.pathRank != null ? fmt(row.pathRank) : "—", path ? " " : "", path ? icon("paths", path) : ""),
       mark, subpath,
       player,
@@ -182,7 +208,8 @@
       el("td", { class: statClass(manaDate), title: manaDate ? `Stats checked ${manaDate}` : "" }, sortValue(row, "mana") != null ? fmt(sortValue(row, "mana")) : "—"),
       el("td", {}, row.clans.join(", ") || "—"),
       el("td", { title: row.lastActive.title }, row.lastActive.label),
-      el("td", { class: "num" }, row.today?.next?.gap != null ? fmt(row.today.next.gap) : "—"));
+      el("td", { class: "num", title: gapTitle }, target
+        ? window.PR.estimateText(target.evidence.estimate, row.today.power) : fmt(row.today?.next?.gap)));
   }
 
   function render() {
@@ -192,6 +219,106 @@
     document.getElementById("directory-count").textContent = `Showing ${fmt(Math.min(shown, matches.length))} of ${fmt(matches.length)} matching players (${fmt(rows.length)} known).`;
     document.getElementById("directory-more").hidden = shown >= matches.length;
     renderChart(matches);
+  }
+
+  let historyRequest, historyChart;
+
+  function historyPoints(days, stats, end, range) {
+    const start = range ? Date.parse(end) - (range - 1) * 86400000 : -Infinity;
+    const records = { ...days };
+    if (stats?.power != null) records[stats.date] = [stats.vita, stats.mana];
+    return Object.keys(records).sort().filter(date => date <= end && Date.parse(date) >= start).map(date => {
+      const value = records[date];
+      const x = Date.parse(date);
+      if (!Array.isArray(value)) return { x, date, estimate: value };
+      const [vita, mana] = value;
+      return { x, date, vita, mana, y: vita + 2 * mana };
+    });
+  }
+
+  async function openHistory(row) {
+    const dialog = document.getElementById("stat-dialog");
+    const range = document.getElementById("stat-range");
+    const status = document.getElementById("stat-status");
+    const canvas = document.getElementById("stat-chart");
+    const body = document.getElementById("stat-rows");
+    const scroll = body.closest(".stat-scroll");
+    document.getElementById("stat-title").textContent = `${row.name} · Stat history`;
+    status.textContent = "Loading history…";
+    scroll.hidden = canvas.parentElement.hidden = true;
+    range.disabled = true;
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    const request = historyRequest ??= window.PR.loadJson("data/stat-history.json");
+    let archive;
+    try {
+      archive = await request;
+    } catch {
+      if (historyRequest === request) historyRequest = null;
+      status.textContent = "Could not load stat history. Close and reopen to retry.";
+      return;
+    }
+    if (!dialog.open || historyRequest !== request) return;
+    range.disabled = false;
+    const end = directoryDate > rankingDate ? directoryDate : rankingDate;
+    function draw() {
+      historyChart?.destroy();
+      historyChart = null;
+      const points = historyPoints(archive[row.key], row.stats, end, Number(range.value));
+      scroll.hidden = !points.length;
+      canvas.parentElement.hidden = !points.length || typeof Chart === "undefined";
+      if (!points.length) {
+        status.textContent = range.value === "0" ? "No recorded stats or pass estimates." : "No data in this range. Try All.";
+        return;
+      }
+      body.replaceChildren(...points.slice().reverse().map(p => {
+        const e = p.estimate;
+        return el("tr", { class: e ? "estimated" : "" },
+          el("td", {}, p.date), el("td", { class: "num" }, e ? window.PR.estimateText(e) : fmt(p.y)),
+          el("td", { class: "num" }, fmt(p.vita)), el("td", { class: "num" }, fmt(p.mana)),
+          el("td", { title: e ? window.PR.estimateTitle(e) : "" },
+            e ? `${e.ceiling ? "Passed" : e.lo == null ? "Upper bound" : "Passed by"} ${e.name}` : "Observed"));
+      }));
+      scroll.scrollTop = scroll.scrollLeft = 0;
+      const measured = points.filter(p => !p.estimate);
+      const estimates = points.filter(p => p.estimate);
+      status.textContent = `${measured.length} observations · ${estimates.length} estimates` +
+        (estimates.length ? ". Orange marks show estimated ranges or upper bounds only." : "");
+      if (typeof Chart === "undefined") {
+        status.textContent += " Chart library failed to load.";
+        return;
+      }
+      const datasets = measured.length ? [{ label: "Power", data: measured, borderColor: "#2563eb",
+        backgroundColor: "#2563eb", borderWidth: 2, pointRadius: measured.length > 90 ? 1 : 3,
+        spanGaps: 86400000 }] : [];
+      for (const p of estimates) {
+        const e = p.estimate;
+        const values = e.lo == null ? [e.hi] : [e.lo, e.hi];
+        datasets.push({ label: "Estimate", data: values.map(y => ({ ...p, y })),
+          borderColor: "#b45309", backgroundColor: "#b45309", pointRadius: 4,
+          pointStyle: e.lo == null ? "triangle" : "circle", pointRotation: 180 });
+      }
+      const day = 86400000;
+      const start = Number(range.value) ? Date.parse(end) - (Number(range.value) - 1) * day : points[0].x;
+      historyChart = new Chart(canvas, {
+        type: "line", data: { datasets },
+        options: { responsive: true, maintainAspectRatio: false, animation: false,
+          interaction: { intersect: false, mode: "nearest" },
+          plugins: { legend: { display: false }, tooltip: { callbacks: {
+            title: items => items[0].raw.date,
+            label: ({ raw }) => raw.estimate ? `${window.PR.estimateText(raw.estimate)} · ${raw.estimate.name}` : `Power: ${fmt(raw.y)}`,
+          } } },
+          scales: {
+            x: { type: "linear", min: start - day / 2, max: Date.parse(end) + day / 2,
+              ticks: { maxTicksLimit: 6, callback: value => new Date(value).toISOString().slice(0, 10) } },
+            y: { ticks: { callback: value => fmt(value) } },
+          },
+        },
+      });
+    }
+    range.onchange = draw;
+    dialog.onclose = () => { historyChart?.destroy(); historyChart = null; range.onchange = null; };
+    draw();
   }
 
   function renderChart(matches) {
@@ -306,14 +433,16 @@
         const stats = [p?.stats, entry.stats].filter(Boolean).sort((a, b) => b.date.localeCompare(a.date))[0];
         const subpaths = entry.subpaths || [];
         const mappedPaths = [...new Set(subpaths.map((name) => SUBPATH_PATH[name]).filter(Boolean))];
-        const inferredPath = !today?.path_rank && mappedPaths.length === 1;
+        const knownPath = (p?.last_path_rank && p.path) || entry.path || titlePath;
+        const subpath = mappedPaths.length === 1 ? mappedPaths[0] : null;
         const row = {
           key, name: entry.name || p?.name || key, mark: entry.level_mark ?? titleMark,
           min_power: entry.min_power, activity: entry.activity,
           registration: entry.registration ?? ((entry.sources || []).some((source) => source.startsWith("letter-")) || today?.rank != null || today?.path_rank != null ? "registered" : null),
           clans: entry.clans || [], subpaths,
           sources: (entry.sources || []).map((source) => directory.source_urls?.[source] || source),
-          path: p?.path || entry.path || titlePath || (inferredPath ? mappedPaths[0] : null), inferredPath: !p?.path && !entry.path && !titlePath && inferredPath,
+          path: knownPath || subpath || p?.path,
+          inferredPath: knownPath ? null : subpath ? "subpath" : p?.path ? "ranking title" : null,
           rank: today?.rank, pathRank: today?.path_rank,
           today, stats, tracked: tracked.has(key),
         };
@@ -321,6 +450,7 @@
         row.lastActive = lastActive(row.activity, entry.last_active_seen);
         return row;
       });
+      addEstimatedGaps(rows);
       FILTERS.find((filter) => filter.id === "clan").options = [...new Set(rows.flatMap((row) => row.clans))].sort().concat(UNKNOWN);
       renderFilters();
       document.getElementById("directory-meta").textContent = `Rankings ${rankingDate} · directory ${directoryDate}.`;

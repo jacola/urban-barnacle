@@ -24,6 +24,7 @@ Only the Python standard library is used.
 """
 import argparse
 import bisect
+import csv
 import datetime as dt
 import html
 import json
@@ -44,6 +45,7 @@ DATA_DIR = ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 SNAPSHOT_DIR = DATA_DIR / "snapshots"
 HISTORY_PATH = DATA_DIR / "history.json"
+STAT_HISTORY_PATH = DATA_DIR / "stat-history.json"
 PLAYERS_PATH = DATA_DIR / "players.json"
 DIRECTORY_PATH = DATA_DIR / "directory.json"
 DIRECTORY_BASE = "http://users.nexustk.com"
@@ -654,6 +656,149 @@ def daily_record(date, rankings, position, stats, bounds, absent):
     return record
 
 
+def pass_events(player, players, snapshots):
+    """Bracket hidden power using the same visible rival before and after a pass."""
+    for i in range(len(snapshots) - 1, 0, -1):
+        key = player["next"][i]
+        if not key:
+            continue
+        rival = players[key]
+        after = snapshots[i]
+        hi = after["stats"][key]["power"]
+        j = i - 1
+        while j >= 0 and not (player["ranks"][j] and rival["ranks"][j]):
+            j -= 1
+        evidence = {"name": rival["name"], "date": after["date"], "hi": hi}
+        if j < 0:
+            if not player["ranks"][i - 1] and rival["ranks"][i - 1]:
+                yield key, evidence
+            continue
+        if rival["ranks"][j] <= player["ranks"][j]:
+            continue
+        before = snapshots[j]
+        stats = before.get("stats", {}).get(key, {})
+        if stats.get("status") != "ok":
+            yield key, evidence
+            continue
+        lo = stats["power"]
+        if lo >= hi:
+            continue
+        yield key, dict(evidence, lo=lo, start=before["date"],
+                        gap=(parse_date(after["date"]) - parse_date(before["date"])).days > 1)
+
+
+def pass_estimate(player, players, events):
+    today = player["today"]
+    if not today or today["rank"] is None or today["power"] is not None:
+        return None
+    fallback = None
+    for key, evidence in events:
+        rank = players[key]["ranks"][-1]
+        if rank and rank >= today["rank"]:
+            continue
+        hi = evidence["hi"]
+        if hi <= today["lo"] or (today["hi"] is not None and hi > today["hi"]):
+            continue
+        if "lo" in evidence:
+            return evidence
+        fallback = fallback or evidence
+    return fallback
+
+
+def add_overtakes(history, players, snapshots):
+    """Use only evidence available on the crossing date, never another inferred overtake."""
+    floors = {}
+    for i, snapshot in enumerate(snapshots):
+        date = snapshot["date"]
+        rows = snapshot["rankings"]
+        visible = {key: s["power"] for key, s in snapshot.get("stats", {}).items() if s["status"] == "ok"}
+        below = None
+        prior_leader = None
+        returning = []
+        for row in reversed(rows):
+            key = row["key"]
+            player = players[key]
+            ranks = player["ranks"]
+            days = history[key]
+            if key in visible:
+                floors[key] = (visible[key], date, False)
+            elif date in days:
+                evidence = days[date]
+                if isinstance(evidence, list):
+                    floors[key] = (evidence[0] + 2 * evidence[1], date, False)
+                elif evidence.get("lo"):
+                    floors[key] = (evidence["lo"], evidence["start"], evidence["gap"])
+
+            # The best previous rank among players now below detects a reversal,
+            # not just a change in rank number due to registrations.
+            if i and date not in days and below and player["next"][i]:
+                previous = ranks[i - 1]
+                candidates = ([prior_leader] if prior_leader else []) + returning
+                if not previous:
+                    candidates = [r["key"] for r in rows if r["rank"] > row["rank"]]
+                for other in candidates:
+                    rival = players[other]["ranks"]
+                    if rival[i] <= row["rank"]:
+                        continue
+                    j = i - 1
+                    while j >= 0 and not (ranks[j] and rival[j]):
+                        j -= 1
+                    if j < 0 or rival[j] >= ranks[j]:
+                        continue
+                    above = player["next"][i]
+                    lo, source = below
+                    _, floor_date, floor_gap = floors[source]
+                    hi = visible[above]
+                    if lo >= hi:
+                        break
+                    start = snapshots[j]["date"]
+                    event = dict(date=date, start=start, lo=lo, hi=hi, name=players[other]["name"],
+                                 floor=players[source]["name"], floor_date=floor_date,
+                                 ceiling=players[above]["name"],
+                                 gap=floor_gap or (parse_date(date) - parse_date(start)).days > 1)
+                    days[date] = event
+                    today = player["today"]
+                    if (today and today["rank"] and today["power"] is None
+                            and today["lo"] < hi and (today["hi"] is None or hi <= today["hi"])
+                            and today.get("estimate", {}).get("date", "") < date
+                            and (not player["stats"] or player["stats"]["date"] < date)):
+                        today["estimate"] = event
+                    break
+            if key in floors and (not below or floors[key][0] > below[0]):
+                below = (floors[key][0], key)
+            if i and not ranks[i - 1]:
+                returning.append(key)
+            elif i and (not prior_leader or ranks[i - 1] < players[prior_leader]["ranks"][i - 1]):
+                prior_leader = key
+
+
+def build_stat_history(players, snapshots):
+    history = {}
+    backfill = DATA_DIR / "backfill" / "stats.csv"
+    if backfill.exists():
+        with backfill.open(newline="", encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                history.setdefault(row["character"].lower(), {})[row["date"]] = [
+                    int(row["vita"]), int(row["mana"])]
+    for snapshot in snapshots:
+        for key, stats in snapshot.get("stats", {}).items():
+            if stats["status"] == "ok":
+                history.setdefault(key, {})[snapshot["date"]] = [stats["vita"], stats["mana"]]
+    for key, player in players.items():
+        days = history.setdefault(key, {})
+        events = [(rival, e) for rival, e in pass_events(player, players, snapshots)
+                  if e["date"] not in days]
+        estimate = pass_estimate(player, players, events)
+        if estimate:
+            player["today"]["estimate"] = estimate
+        for _, event in events:
+            days[event["date"]] = event
+    add_overtakes(history, players, snapshots)
+    with STAT_HISTORY_PATH.open("w", encoding="utf-8") as fh:
+        json.dump(history, fh, separators=(",", ":"), sort_keys=True)
+        fh.write("\n")
+
+
 def load_snapshots():
     snapshots = []
     for path in sorted(SNAPSHOT_DIR.glob("*.json")):
@@ -662,12 +807,23 @@ def load_snapshots():
     return snapshots
 
 
+def paths_by_title(snapshots):
+    candidates = {"essence": {"poet"}}
+    for snapshot in snapshots:
+        for path, rows in snapshot.get("paths", {}).items():
+            for row in rows:
+                title = row["title"].strip().casefold()
+                if title:
+                    candidates.setdefault(title, set()).add(path)
+    return {title: next(iter(paths)) for title, paths in candidates.items() if len(paths) == 1}
+
+
 def new_player(row, date, n_days):
     return {
         "name": row["name"],
         "title": row["title"],
         "first_seen": date,
-        "path": None,  # warrior / rogue / mage / poet, from the per-path pages
+        "path": None,
         "stats": None,
         "stats_checked": None,
         "last_seen": None,  # last day on the overall list, and the rank there
@@ -708,6 +864,7 @@ def cmd_build(args):
     cfg = load_config()
     tracked = [name.lower() for name in cfg["tracked"]]
     snapshots = load_snapshots()
+    title_paths = paths_by_title(snapshots)
     dates = [snapshot["date"] for snapshot in snapshots]
     n_days = len(dates)
     window = cfg["real_rank_max_absent_days"]
@@ -730,6 +887,8 @@ def cmd_build(args):
             if player is None:
                 player = players[row["key"]] = new_player(row, date, n_days)
             player.update(name=row["name"], title=row["title"], last_seen=date, last_rank=row["rank"], last_active=date)
+            if player["last_path_rank"] is None:
+                player["path"] = title_paths.get(row["title"].strip().casefold())
             player["ranks"][day_index] = row["rank"]
             note_stats(player, stats.get(row["key"]), date)
             player["lo"], player["hi"] = bounds[row["key"]]
@@ -781,6 +940,8 @@ def cmd_build(args):
                     player["today"] = None
                 elif key not in positions:  # path-only today
                     player["today"].update(path=player["path"], path_rank=player["path_ranks"][day_index])
+
+    build_stat_history(players, snapshots)
 
     keys = sorted(players)
     key_index = {key: index + 1 for index, key in enumerate(keys)}  # 1-based; 0 = none
